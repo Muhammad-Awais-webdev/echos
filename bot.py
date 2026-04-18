@@ -3,9 +3,13 @@ from discord.ext import commands
 import json
 import os
 import asyncio
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 # ── Config ────────────────────────────────────────────────────────────────────
-TOKEN = "MTE5NzA2Njc2OTc1MjQwMzk5OA.Gx9sUb.fAngpTXvQnu2Bwlime2MddUvDGasAxJmklyH70"
+TOKEN = os.environ['DISCORD_TOKEN']
 
 # Your user ID and the server owner's user ID
 BOT_OWNERS = {
