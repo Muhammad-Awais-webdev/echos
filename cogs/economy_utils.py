@@ -77,16 +77,51 @@ def progress_bar(current, total, length=12) -> str:
     return "`" + "█" * filled + "░" * (length - filled) + "`"
 
 
+# Suffix multipliers for shorthand amounts
+_SUFFIXES = {
+    "k": 1_000,
+    "m": 1_000_000,
+    "b": 1_000_000_000,
+    "t": 1_000_000_000_000,
+}
+
+
+def parse_amount(raw: str) -> tuple[int | None, str | None]:
+    """Parse a human-readable amount string into an integer.
+
+    Supports:
+    - Plain integers:           ``1000``
+    - Underscore separators:   ``1_000_000``
+    - Suffix shorthands:       ``1k``, ``2.5m``, ``1b``, ``3t``
+
+    Returns ``(value, None)`` on success or ``(None, error_message)`` on failure.
+    """
+    cleaned = raw.strip().replace("_", "").replace(",", "")
+    suffix  = cleaned[-1].lower() if cleaned and cleaned[-1].lower() in _SUFFIXES else None
+    number  = cleaned[:-1] if suffix else cleaned
+    try:
+        value = float(number) if "." in number else int(number)
+    except ValueError:
+        return None, "✦ Amount must be a number (e.g. `5000`, `2.5m`, `1k`, `all`)."
+    if suffix:
+        value = value * _SUFFIXES[suffix]
+    result = int(value)
+    # Amount cannot be negative
+    if result < 0:
+        return None, "✦ Amount cannot be negative."
+    return result, None
+
+
 def resolve_bet(user: dict, raw: str) -> tuple[int, str | None]:
     if raw.lower() == "all":
         bal = user.get("balance", 0)
         if bal <= 0:
             return 0, "✦ You have no Embers to wager."
         return bal, None
-    try:
-        return int(raw), None
-    except ValueError:
-        return 0, "✦ Bet must be a number or `all`."
+    amt, err = parse_amount(raw)
+    if err:
+        return 0, err
+    return amt, None
 
 
 def hand_value(hand: list[int]) -> int:
