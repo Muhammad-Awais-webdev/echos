@@ -379,7 +379,12 @@ class Essence(commands.Cog, EconomyData):
                     f"{WC} You were caught in the act. **{member.display_name}** turned the echo against you.\n"
                     f"You lost **{penalty:,} Embers** as punishment. {CD}\n\n"
                     f"Your wallet: **{robber['balance']:,}**"
-                ))
+                ),
+                color=discord.Color.from_rgb(208, 208, 208),
+            )
+            embed.set_footer(text="The echo remembers the foolish.")
+
+        await ctx.send(embed=embed)
 
     @commands.command(name="resetrobcd", aliases=["rr", "rrcd"])
     @owner_only()
