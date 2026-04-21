@@ -1,0 +1,432 @@
+"""
+db.py — async SQLite data layer.
+
+One shared connection (data/echos.db) opened at bot startup via `init_db(bot)`.
+All helpers are async and use the connection stored on `bot.db`.
+
+Tables
+------
+  economy_users     — user stats: xp, balance, bank_balance, messages, boost_until
+  cooldowns         — per-user per-action timestamps (daily, work, rob, …)
+  inventory         — items owned by a user; links to shop_items where possible
+  shop_items        — reliquary/shop catalogue per guild
+  xp_roles          — roles allowed to earn XP per guild
+  modules           — module enabled/disabled state per guild
+  permissions       — named permissions defined per guild
+  permission_grants — who (user or role) holds each permission
+"""
+
+import aiosqlite
+import os
+
+from enums import Cooldown, ItemType, GranteeType, Permission
+
+DB_PATH = "data/echos.db"
+
+# ── Schema ────────────────────────────────────────────────────────────────────
+
+_SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+-- Core user stats: permanent progression + current balances + active boost.
+-- Cooldowns live in their own table so new actions never need a schema change.
+CREATE TABLE IF NOT EXISTS economy_users (
+    guild_id     INTEGER NOT NULL,
+    user_id      INTEGER NOT NULL,
+    xp           INTEGER NOT NULL DEFAULT 0,
+    balance      INTEGER NOT NULL DEFAULT 0,
+    bank_balance INTEGER NOT NULL DEFAULT 0,
+    messages     INTEGER NOT NULL DEFAULT 0,
+    boost_until  REAL    NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+
+-- Per-user, per-action cooldown timestamps.
+-- 'action' is a free-form key: 'daily', 'work', 'rob', etc.
+-- Adding a new cooldown requires no schema change — just use a new action name.
+CREATE TABLE IF NOT EXISTS cooldowns (
+    guild_id  INTEGER NOT NULL,
+    user_id   INTEGER NOT NULL,
+    action    TEXT    NOT NULL,
+    last_used REAL    NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, action)
+);
+
+-- Items owned by users. shop_item_id links to the original catalogue entry
+-- (nullable: SET NULL when a shop item is deleted, preserving the history row).
+CREATE TABLE IF NOT EXISTS inventory (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id     INTEGER NOT NULL,
+    user_id      INTEGER NOT NULL,
+    shop_item_id INTEGER REFERENCES shop_items(id) ON DELETE SET NULL,
+    name         TEXT    NOT NULL  -- snapshot of item name at time of purchase
+);
+
+-- Shop catalogue. type is constrained; type-specific columns are nullable.
+CREATE TABLE IF NOT EXISTS shop_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id    INTEGER NOT NULL,
+    name        TEXT    NOT NULL,
+    price       INTEGER NOT NULL CHECK (price > 0),
+    type        TEXT    NOT NULL DEFAULT 'item'
+                    CHECK (type IN ('item', 'role', 'boost')),
+    role_id     INTEGER,                                -- type='role' only
+    boost_hours INTEGER CHECK (boost_hours IS NULL OR boost_hours > 0)  -- type='boost' only
+);
+
+CREATE TABLE IF NOT EXISTS xp_roles (
+    guild_id INTEGER NOT NULL,
+    role_id  INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS modules (
+    guild_id INTEGER NOT NULL,
+    module   TEXT    NOT NULL,
+    enabled  INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    PRIMARY KEY (guild_id, module)
+);
+
+-- Named permissions scoped to a guild.
+CREATE TABLE IF NOT EXISTS permissions (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    name     TEXT    NOT NULL,
+    UNIQUE (guild_id, name)
+);
+
+-- Who holds each permission: a Discord user or a Discord role.
+CREATE TABLE IF NOT EXISTS permission_grants (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    grantee_type  TEXT    NOT NULL CHECK (grantee_type IN ('user', 'role')),
+    grantee_id    INTEGER NOT NULL,
+    UNIQUE (permission_id, grantee_type, grantee_id)
+);
+
+-- ── Indexes ────────────────────────────────────────────────────────────────
+-- Leaderboard queries sort the full guild set; these make them fast.
+CREATE INDEX IF NOT EXISTS idx_users_xp      ON economy_users (guild_id, xp DESC);
+CREATE INDEX IF NOT EXISTS idx_users_balance  ON economy_users (guild_id, balance DESC);
+-- Inventory and cooldown lookups are always by (guild_id, user_id).
+CREATE INDEX IF NOT EXISTS idx_inventory_user ON inventory  (guild_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_cooldowns_user ON cooldowns  (guild_id, user_id);
+-- Shop is always queried by guild.
+CREATE INDEX IF NOT EXISTS idx_shop_guild     ON shop_items (guild_id);
+"""
+
+
+# ── Connection init ───────────────────────────────────────────────────────────
+
+async def init_db(bot):
+    """Open the shared DB connection, apply schema, attach to bot."""
+    os.makedirs("data", exist_ok=True)
+    conn = await aiosqlite.connect(DB_PATH)
+    conn.row_factory = aiosqlite.Row
+    await conn.executescript(_SCHEMA)
+    await conn.commit()
+    bot.db = conn
+
+
+# ── Economy users ─────────────────────────────────────────────────────────────
+
+async def get_user(db, guild_id: int, user_id: int) -> dict:
+    """Return user row as a plain dict, inserting defaults if the user is new."""
+    async with db.execute(
+        "SELECT * FROM economy_users WHERE guild_id=? AND user_id=?",
+        (guild_id, user_id),
+    ) as cur:
+        row = await cur.fetchone()
+
+    if row is None:
+        await db.execute(
+            "INSERT OR IGNORE INTO economy_users (guild_id, user_id) VALUES (?, ?)",
+            (guild_id, user_id),
+        )
+        await db.commit()
+        return {
+            "guild_id": guild_id, "user_id": user_id,
+            "xp": 0, "balance": 0, "bank_balance": 0,
+            "messages": 0, "boost_until": 0.0,
+        }
+    return dict(row)
+
+
+async def save_user(db, user: dict):
+    """Upsert a user dict. Only touches economy_users columns."""
+    await db.execute(
+        """
+        INSERT INTO economy_users
+            (guild_id, user_id, xp, balance, bank_balance, messages, boost_until)
+        VALUES (:guild_id, :user_id, :xp, :balance, :bank_balance, :messages, :boost_until)
+        ON CONFLICT(guild_id, user_id) DO UPDATE SET
+            xp           = excluded.xp,
+            balance      = excluded.balance,
+            bank_balance = excluded.bank_balance,
+            messages     = excluded.messages,
+            boost_until  = excluded.boost_until
+        """,
+        user,
+    )
+    await db.commit()
+
+
+async def get_all_users(db, guild_id: int) -> list[dict]:
+    """All users for a guild, sorted by XP descending (uses idx_users_xp)."""
+    async with db.execute(
+        "SELECT * FROM economy_users WHERE guild_id=? ORDER BY xp DESC",
+        (guild_id,),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+# ── Cooldowns ─────────────────────────────────────────────────────────────────
+
+async def get_cooldown(db, guild_id: int, user_id: int, action: Cooldown) -> float:
+    """Return the last_used timestamp for an action, or 0.0 if never used."""
+    async with db.execute(
+        "SELECT last_used FROM cooldowns WHERE guild_id=? AND user_id=? AND action=?",
+        (guild_id, user_id, action),
+    ) as cur:
+        row = await cur.fetchone()
+    return row["last_used"] if row else 0.0
+
+
+async def set_cooldown(db, guild_id: int, user_id: int, action: Cooldown, timestamp: float):
+    """Upsert the last_used timestamp for an action."""
+    await db.execute(
+        """
+        INSERT INTO cooldowns (guild_id, user_id, action, last_used)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(guild_id, user_id, action) DO UPDATE SET last_used = excluded.last_used
+        """,
+        (guild_id, user_id, action, timestamp),
+    )
+    await db.commit()
+
+
+# ── Inventory ─────────────────────────────────────────────────────────────────
+
+async def get_inventory(db, guild_id: int, user_id: int) -> list[str]:
+    """Return item names owned by a user (uses idx_inventory_user)."""
+    async with db.execute(
+        "SELECT name FROM inventory WHERE guild_id=? AND user_id=?",
+        (guild_id, user_id),
+    ) as cur:
+        return [r["name"] for r in await cur.fetchall()]
+
+
+async def add_inventory_item(db, guild_id: int, user_id: int, name: str,
+                             shop_item_id: int | None = None):
+    """Add an item to a user's inventory, optionally linking to the shop row."""
+    await db.execute(
+        "INSERT INTO inventory (guild_id, user_id, shop_item_id, name) VALUES (?, ?, ?, ?)",
+        (guild_id, user_id, shop_item_id, name),
+    )
+    await db.commit()
+
+
+# ── Shop ──────────────────────────────────────────────────────────────────────
+
+async def get_shop_items(db, guild_id: int) -> list[dict]:
+    async with db.execute(
+        "SELECT * FROM shop_items WHERE guild_id=? ORDER BY id",
+        (guild_id,),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_shop_item(db, guild_id: int, item_id: int) -> dict | None:
+    async with db.execute(
+        "SELECT * FROM shop_items WHERE guild_id=? AND id=?",
+        (guild_id, item_id),
+    ) as cur:
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def add_shop_item(db, guild_id: int, name: str, price: int,
+                        type_: ItemType = ItemType.ITEM, role_id: int = None,
+                        boost_hours: int = None) -> int:
+    cur = await db.execute(
+        "INSERT INTO shop_items (guild_id, name, price, type, role_id, boost_hours) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (guild_id, name, price, type_, role_id, boost_hours),
+    )
+    await db.commit()
+    return cur.lastrowid
+
+
+async def remove_shop_item(db, guild_id: int, item_id: int) -> bool:
+    cur = await db.execute(
+        "DELETE FROM shop_items WHERE guild_id=? AND id=?",
+        (guild_id, item_id),
+    )
+    await db.commit()
+    return cur.rowcount > 0
+
+
+# ── XP roles ─────────────────────────────────────────────────────────────────
+
+async def get_xp_roles(db, guild_id: int) -> list[int]:
+    async with db.execute(
+        "SELECT role_id FROM xp_roles WHERE guild_id=?", (guild_id,)
+    ) as cur:
+        return [r["role_id"] for r in await cur.fetchall()]
+
+
+async def add_xp_role(db, guild_id: int, role_id: int):
+    await db.execute(
+        "INSERT OR IGNORE INTO xp_roles (guild_id, role_id) VALUES (?, ?)",
+        (guild_id, role_id),
+    )
+    await db.commit()
+
+
+async def remove_xp_role(db, guild_id: int, role_id: int) -> bool:
+    cur = await db.execute(
+        "DELETE FROM xp_roles WHERE guild_id=? AND role_id=?",
+        (guild_id, role_id),
+    )
+    await db.commit()
+    return cur.rowcount > 0
+
+
+async def clear_xp_roles(db, guild_id: int):
+    await db.execute("DELETE FROM xp_roles WHERE guild_id=?", (guild_id,))
+    await db.commit()
+
+
+# ── Modules ───────────────────────────────────────────────────────────────────
+
+async def is_module_enabled(db, guild_id: int, module: str) -> bool:
+    async with db.execute(
+        "SELECT enabled FROM modules WHERE guild_id=? AND module=?",
+        (guild_id, module),
+    ) as cur:
+        row = await cur.fetchone()
+    return bool(row["enabled"]) if row else True  # default: enabled
+
+
+async def set_module_enabled(db, guild_id: int, module: str, enabled: bool):
+    await db.execute(
+        """
+        INSERT INTO modules (guild_id, module, enabled) VALUES (?, ?, ?)
+        ON CONFLICT(guild_id, module) DO UPDATE SET enabled = excluded.enabled
+        """,
+        (guild_id, module, int(enabled)),
+    )
+    await db.commit()
+
+
+async def get_all_modules(db, guild_id: int) -> dict[str, bool]:
+    async with db.execute(
+        "SELECT module, enabled FROM modules WHERE guild_id=?", (guild_id,)
+    ) as cur:
+        return {r["module"]: bool(r["enabled"]) for r in await cur.fetchall()}
+
+
+# ── Permissions ───────────────────────────────────────────────────────────────
+
+async def _ensure_permission(db, guild_id: int, name: str) -> int:
+    """Return the permission id, creating the row if it doesn't exist."""
+    await db.execute(
+        "INSERT OR IGNORE INTO permissions (guild_id, name) VALUES (?, ?)",
+        (guild_id, name),
+    )
+    await db.commit()
+    async with db.execute(
+        "SELECT id FROM permissions WHERE guild_id=? AND name=?",
+        (guild_id, name),
+    ) as cur:
+        return (await cur.fetchone())["id"]
+
+
+async def grant_permission(db, guild_id: int, name: Permission,
+                           grantee_type: GranteeType, grantee_id: int):
+    perm_id = await _ensure_permission(db, guild_id, name)
+    await db.execute(
+        "INSERT OR IGNORE INTO permission_grants "
+        "(permission_id, grantee_type, grantee_id) VALUES (?, ?, ?)",
+        (perm_id, grantee_type, grantee_id),
+    )
+    await db.commit()
+
+
+async def revoke_permission(db, guild_id: int, name: Permission,
+                            grantee_type: GranteeType, grantee_id: int) -> bool:
+    async with db.execute(
+        "SELECT id FROM permissions WHERE guild_id=? AND name=?",
+        (guild_id, name),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return False
+    cur = await db.execute(
+        "DELETE FROM permission_grants "
+        "WHERE permission_id=? AND grantee_type=? AND grantee_id=?",
+        (row["id"], grantee_type, grantee_id),
+    )
+    await db.commit()
+    return cur.rowcount > 0
+
+
+async def has_permission(db, guild_id: int, name: Permission,
+                         user_id: int, role_ids: list[int]) -> bool:
+    """
+    True if the user or any of their roles holds the named permission.
+    True (open access) if the permission row doesn't exist for this guild.
+    """
+    async with db.execute(
+        "SELECT id FROM permissions WHERE guild_id=? AND name=?",
+        (guild_id, name),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return True  # undefined → open to all
+
+    perm_id = row["id"]
+
+    async with db.execute(
+        "SELECT 1 FROM permission_grants "
+        "WHERE permission_id=? AND grantee_type='user' AND grantee_id=?",
+        (perm_id, user_id),
+    ) as cur:
+        if await cur.fetchone():
+            return True
+
+    if role_ids:
+        placeholders = ",".join("?" * len(role_ids))
+        async with db.execute(
+            f"SELECT 1 FROM permission_grants "
+            f"WHERE permission_id=? AND grantee_type='role' "
+            f"AND grantee_id IN ({placeholders})",
+            (perm_id, *role_ids),
+        ) as cur:
+            if await cur.fetchone():
+                return True
+
+    return False
+
+
+async def get_permission_grants(db, guild_id: int, name: Permission) -> dict:
+    """Return {'users': [...], 'roles': [...]} of grantee IDs."""
+    async with db.execute(
+        "SELECT id FROM permissions WHERE guild_id=? AND name=?",
+        (guild_id, name),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return {"users": [], "roles": []}
+
+    async with db.execute(
+        "SELECT grantee_type, grantee_id FROM permission_grants WHERE permission_id=?",
+        (row["id"],),
+    ) as cur:
+        rows = await cur.fetchall()
+
+    return {
+        "users": [r["grantee_id"] for r in rows if r["grantee_type"] == "user"],
+        "roles": [r["grantee_id"] for r in rows if r["grantee_type"] == "role"],
+    }
