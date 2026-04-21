@@ -105,6 +105,15 @@ CREATE TABLE IF NOT EXISTS permission_grants (
     UNIQUE (permission_id, grantee_type, grantee_id)
 );
 
+-- Bounties placed on users.
+CREATE TABLE IF NOT EXISTS bounties (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id   INTEGER NOT NULL,
+    target_id  INTEGER NOT NULL,
+    placer_id  INTEGER NOT NULL,
+    amount     INTEGER NOT NULL CHECK (amount > 0)
+);
+
 -- ── Indexes ────────────────────────────────────────────────────────────────
 -- Leaderboard queries sort the full guild set; these make them fast.
 CREATE INDEX IF NOT EXISTS idx_users_xp      ON economy_users (guild_id, xp DESC);
@@ -114,6 +123,8 @@ CREATE INDEX IF NOT EXISTS idx_inventory_user ON inventory  (guild_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_cooldowns_user ON cooldowns  (guild_id, user_id);
 -- Shop is always queried by guild.
 CREATE INDEX IF NOT EXISTS idx_shop_guild     ON shop_items (guild_id);
+-- Bounties are queried by target
+CREATE INDEX IF NOT EXISTS idx_bounties_target ON bounties (guild_id, target_id);
 """
 
 
@@ -179,6 +190,35 @@ async def get_all_users(db, guild_id: int) -> list[dict]:
         (guild_id,),
     ) as cur:
         return [dict(r) for r in await cur.fetchall()]
+
+
+# ── Bounties ──────────────────────────────────────────────────────────────────
+
+async def get_bounties(db, guild_id: int, target_id: int) -> list[dict]:
+    """Return all active bounties for a user."""
+    async with db.execute(
+        "SELECT * FROM bounties WHERE guild_id=? AND target_id=?",
+        (guild_id, target_id),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def add_bounty(db, guild_id: int, target_id: int, placer_id: int, amount: int):
+    """Add a bounty on a user."""
+    await db.execute(
+        "INSERT INTO bounties (guild_id, target_id, placer_id, amount) VALUES (?, ?, ?, ?)",
+        (guild_id, target_id, placer_id, amount),
+    )
+    await db.commit()
+
+
+async def clear_bounties(db, guild_id: int, target_id: int):
+    """Clear all bounties for a user (e.g. after they are successfully robbed)."""
+    await db.execute(
+        "DELETE FROM bounties WHERE guild_id=? AND target_id=?",
+        (guild_id, target_id),
+    )
+    await db.commit()
 
 
 # ── Cooldowns ─────────────────────────────────────────────────────────────────

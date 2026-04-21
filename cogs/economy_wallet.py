@@ -211,6 +211,64 @@ class EssenceWallet(commands.Cog):
         embed.set_footer(text="Banked embers cannot be stolen. The vault holds.")
         await ctx.send(embed=embed)
 
+    # ── Bounties ──────────────────────────────────────────────────────────────
+
+    @commands.group(name="bounty", invoke_without_command=True)
+    async def bounty(self, ctx, member: Optional[discord.Member] = None):
+        if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
+            return
+        target = member or ctx.author
+        bounties = await database.get_bounties(self.bot.db, ctx.guild.id, target.id)
+        
+        if not bounties:
+            embed = discord.Embed(
+                title=f"{WC} No Price on Their Head {WC}",
+                description=f"The echo whispers nothing of **{target.display_name}**.",
+                color=discord.Color.from_rgb(208, 208, 208),
+            )
+            return await ctx.send(embed=embed)
+            
+        total = sum(b["amount"] for b in bounties)
+        lines = []
+        for b in bounties:
+            placer = ctx.guild.get_member(b["placer_id"])
+            placer_name = placer.display_name if placer else "Unknown Soul"
+            lines.append(f"• **{b['amount']:,} Embers** from {placer_name}")
+            
+        embed = discord.Embed(
+            title=f"{RB} Bounty: {target.display_name} {RB}",
+            description=(
+                f"The echo demands a price of **{total:,} Embers** for their fall.\n\n"
+                + "\n".join(lines)
+            ),
+            color=discord.Color.from_rgb(208, 208, 208),
+        )
+        embed.set_footer(text="Claim this by successfully robbing them.")
+        await ctx.send(embed=embed)
+
+    @bounty.command(name="place", aliases=["add"])
+    async def bounty_place(self, ctx, member: discord.Member, amount: str):
+        if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
+            return
+        if member.bot or member == ctx.author:
+            return await ctx.send("✦ The echo rejects this bounty.")
+            
+        amt, err = parse_amount(amount)
+        if err:
+            return await ctx.send(err)
+        if amt <= 0:
+            return await ctx.send("✦ The bounty must be greater than 0.")
+            
+        placer = await database.get_user(self.bot.db, ctx.guild.id, ctx.author.id)
+        if placer.get("balance", 0) < amt:
+            return await ctx.send(f"✦ Not enough Embers. You hold **{placer.get('balance',0):,}**.")
+            
+        placer["balance"] -= amt
+        await database.save_user(self.bot.db, placer)
+        await database.add_bounty(self.bot.db, ctx.guild.id, member.id, ctx.author.id, amt)
+        
+        await ctx.send(f"{FD} **{ctx.author.display_name}** has placed a bounty of **{amt:,} Embers** on **{member.display_name}**. The hunt begins. {RB}")
+
     # ── Rob ───────────────────────────────────────────────────────────────────
 
     @commands.command(name="rob")
@@ -258,13 +316,24 @@ class EssenceWallet(commands.Cog):
             stolen = max(1, int(victim_wallet * pct))
             robber["balance"] = robber.get("balance", 0) + stolen
             victim["balance"] = max(0, victim_wallet - stolen)
+            
+            bounties = await database.get_bounties(self.bot.db, ctx.guild.id, member.id)
+            bounty_total = sum(b["amount"] for b in bounties)
+            if bounty_total > 0:
+                robber["balance"] = robber.get("balance", 0) + bounty_total
+                await database.clear_bounties(self.bot.db, ctx.guild.id, member.id)
+                bounty_msg = f"\n{YS} You claimed the bounty of **{bounty_total:,} Embers** on their head!"
+            else:
+                bounty_msg = ""
+                
             await database.save_user(self.bot.db, robber)
             await database.save_user(self.bot.db, victim)
             embed = discord.Embed(
                 title=f"{FD} The Shadows Delivered {FD}",
                 description=(
                     f"{WC} You slipped into the dark and seized **{stolen:,} Embers**\n"
-                    f"from **{member.display_name}**'s wallet. {RB}\n\n"
+                    f"from **{member.display_name}**'s wallet. {RB}"
+                    f"{bounty_msg}\n\n"
                     f"Your wallet: **{robber['balance']:,}**"
                 ),
                 color=discord.Color.from_rgb(208, 208, 208),
