@@ -11,7 +11,7 @@ from .economy_utils import (
     ROB_STEAL_MAX, ROB_FAIL_PENALTY,
     FD, RB, WB, WC, HS, CD, YS, WS,
     phase_label, xp_for_level, level_from_xp, progress_bar,
-    WORK_LINES, owner_only, EconomyData
+    WORK_LINES, owner_only, EconomyData, parse_amount
 )
 PROTECTED_USERS = {
         713421146896203859,
@@ -216,20 +216,25 @@ class Essence(commands.Cog, EconomyData):
         )
 
     @commands.command(name="pay")
-    async def pay(self, ctx, member: discord.Member, amount: int):
+    async def pay(self, ctx, member: discord.Member, amount: str):
         if not self.bot.is_module_enabled(ctx.guild.id, MODULE):
             return
-        if member.bot or member == ctx.author or amount <= 0:
+        if member.bot or member == ctx.author:
+            return await ctx.send("✦ Invalid offering.")
+        amt, err = parse_amount(amount)
+        if err:
+            return await ctx.send(err)
+        if amt <= 0:
             return await ctx.send("✦ Invalid offering.")
         sender = self._get_user(ctx.guild.id, ctx.author.id)
-        if sender.get("balance", 0) < amount:
+        if sender.get("balance", 0) < amt:
             return await ctx.send(f"✦ Not enough Embers in your wallet. You hold **{sender.get('balance',0):,}**.")
         receiver = self._get_user(ctx.guild.id, member.id)
-        sender["balance"]   -= amount
-        receiver["balance"]  = receiver.get("balance", 0) + amount
+        sender["balance"]   -= amt
+        receiver["balance"]  = receiver.get("balance", 0) + amt
         self._save_user(ctx.guild.id, ctx.author.id, sender)
         self._save_user(ctx.guild.id, member.id, receiver)
-        await ctx.send(f"{FD} **{ctx.author.display_name}** offered **{amount:,} Embers** to **{member.display_name}**. {RB}")
+        await ctx.send(f"{FD} **{ctx.author.display_name}** offered **{amt:,} Embers** to **{member.display_name}**. {RB}")
 
     @commands.command(name="deposit", aliases=["dep"])
     async def deposit(self, ctx, amount: str):
@@ -240,10 +245,9 @@ class Essence(commands.Cog, EconomyData):
         if amount.lower() == "all":
             amt = wallet
         else:
-            try:
-                amt = int(amount)
-            except ValueError:
-                return await ctx.send("✦ Amount must be a number or `all`.")
+            amt, err = parse_amount(amount)
+            if err:
+                return await ctx.send(err)
         if amt <= 0:
             return await ctx.send("✦ Must deposit more than 0.")
         if wallet < amt:
@@ -271,10 +275,9 @@ class Essence(commands.Cog, EconomyData):
         if amount.lower() == "all":
             amt = bank
         else:
-            try:
-                amt = int(amount)
-            except ValueError:
-                return await ctx.send("✦ Amount must be a number or `all`.")
+            amt, err = parse_amount(amount)
+            if err:
+                return await ctx.send(err)
         if amt <= 0:
             return await ctx.send("✦ Must withdraw more than 0.")
         if bank < amt:
@@ -397,11 +400,14 @@ class Essence(commands.Cog, EconomyData):
 
     @commands.command(name="giveembers", aliases=["gae", "ge"])
     @owner_only()
-    async def give_embers(self, ctx, member: discord.Member, amount: int):
+    async def give_embers(self, ctx, member: discord.Member, amount: str):
+        amt, err = parse_amount(amount)
+        if err:
+            return await ctx.send(err)
         user = self._get_user(ctx.guild.id, member.id)
-        user["balance"] = user.get("balance", 0) + amount
+        user["balance"] = user.get("balance", 0) + amt
         self._save_user(ctx.guild.id, member.id, user)
-        await ctx.send(f"{FD} Granted **{amount:,} Embers** to **{member.display_name}**.")
+        await ctx.send(f"{FD} Granted **{amt:,} Embers** to **{member.display_name}**.")
 
     @commands.command(name="setphase")
     @owner_only()

@@ -7,7 +7,7 @@ import time
 from .economy_utils import (
     MODULE, BOOST_MULTIPLIER,
     FD, RB, WB, WC, CD, YS, WS,
-    owner_only, EconomyData
+    owner_only, EconomyData, parse_amount
 )
 
 
@@ -113,15 +113,18 @@ class ReliquaryShop(commands.Cog, EconomyData):
 
     @commands.command(name="relicadd")
     @owner_only()
-    async def relic_add(self, ctx, price: int, *, name: str):
-        if price <= 0:
+    async def relic_add(self, ctx, price: str, *, name: str):
+        amount, err = parse_amount(price)
+        if err:
+            return await ctx.send(err)
+        if amount <= 0:
             return await ctx.send("✦ Price must be positive.")
         shop    = self._load_shop(ctx.guild.id)
         item_id = str(shop.get("next_id", 1))
-        shop["items"][item_id] = {"name": name, "price": price, "type": "item"}
+        shop["items"][item_id] = {"name": name, "price": amount, "type": "item"}
         shop["next_id"]        = int(item_id) + 1
         self._save_shop(ctx.guild.id, shop)
-        await ctx.send(f"{WC} Added **{name}** to the reliquary for {FD} **{price:,}** (ID: `{item_id}`).")
+        await ctx.send(f"{WC} Added **{name}** to the reliquary for {FD} **{amount:,}** (ID: `{item_id}`).")  
 
     @commands.command(name="relicrole")
     @owner_only()

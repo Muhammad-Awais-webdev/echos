@@ -5,7 +5,7 @@ import random
 from .economy_utils import (
     MODULE, SLOT_REELS, SLOT_PAYOUTS, PAIR_MULTIPLIER, CARD_DECK,
     FD, RB, WB, WC, HS, CD, YS, WS, DM, FR,
-    hand_value, card_str, resolve_bet, EconomyData
+    hand_value, card_str, resolve_bet, parse_amount, EconomyData
 )
 
 DUEL_MAX_HP   = 100
@@ -473,27 +473,30 @@ class EmbersGames(commands.Cog, EconomyData):
         await ctx.send(embed=embed)
 
     @commands.command(name="duel")
-    async def duel(self, ctx, member: discord.Member, bet: int):
+    async def duel(self, ctx, member: discord.Member, bet: str):
         if not self.bot.is_module_enabled(ctx.guild.id, MODULE):
             return
         if member.bot or member == ctx.author:
             return await ctx.send("✦ You cannot challenge this soul.")
-        if bet <= 0:
+        bet_amt, err = parse_amount(bet)
+        if err:
+            return await ctx.send(err)
+        if bet_amt <= 0:
             return await ctx.send("✦ Your wager must be greater than 0.")
 
         challenger_data = self._get_user(ctx.guild.id, ctx.author.id)
-        if challenger_data.get("balance", 0) < bet:
+        if challenger_data.get("balance", 0) < bet_amt:
             return await ctx.send(f"✦ Not enough Embers. You hold **{challenger_data.get('balance',0):,}**.")
 
         opponent_data = self._get_user(ctx.guild.id, member.id)
-        if opponent_data.get("balance", 0) < bet:
+        if opponent_data.get("balance", 0) < bet_amt:
             return await ctx.send(f"✦ {member.mention} does not hold enough Embers to answer this wager.")
 
         embed = discord.Embed(
             title=f"{HS} Duel Challenge {HS}",
             description=(
                 f"{WC} **{ctx.author.display_name}** challenges {member.mention} to combat.\n\n"
-                f"{FD} **Wager:** {bet:,} Embers each\n\n"
+                f"{FD} **Wager:** {bet_amt:,} Embers each\n\n"
                 f"Each fighter has **{DUEL_MAX_HP} HP**. Choose between:\n"
                 f"⚔ **Attack** — 15–30 damage\n"
                 f"🛡 **Defend** —  75% dmg reduction, 25% reflect \n"
@@ -503,7 +506,7 @@ class EmbersGames(commands.Cog, EconomyData):
             color=discord.Color.from_rgb(208, 208, 208),
         )
         embed.set_footer(text="Both players choose simultaneously. The echo watches.")
-        view = DuelAcceptView(self, ctx, ctx.author, member, bet)
+        view = DuelAcceptView(self, ctx, ctx.author, member, bet_amt)
         await ctx.send(embed=embed, view=view)
 
     @commands.command(name="roulette", aliases=["rl"])

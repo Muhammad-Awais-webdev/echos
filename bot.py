@@ -3,9 +3,13 @@ from discord.ext import commands
 import json
 import os
 import asyncio
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 # ── Config ────────────────────────────────────────────────────────────────────
-TOKEN = "MTE5NzA2Njc2OTc1MjQwMzk5OA.Gx9sUb.fAngpTXvQnu2Bwlime2MddUvDGasAxJmklyH70"
+TOKEN = os.environ['DISCORD_TOKEN']
 
 # Your user ID and the server owner's user ID
 BOT_OWNERS = {
@@ -32,6 +36,9 @@ def save_json(path: str, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         json.dump(data, f, indent=2)
+    # Bust the modules cache whenever a modules.json is updated
+    if path.endswith("modules.json"):
+        _modules_cache.clear()
 
 bot.load_json = load_json
 bot.save_json = save_json
@@ -61,10 +68,19 @@ async def is_allowed(ctx):
 
 bot.is_allowed = is_allowed
 
-# ── Module enabled check ──────────────────────────────────────────────────────
+# ── Module enabled check (with in-memory cache) ───────────────────────────────
+_modules_cache: dict[tuple[int, str], bool] = {}
+
 def is_module_enabled(guild_id: int, module: str) -> bool:
-    data = load_json(f"data/{guild_id}/modules.json", {})
-    return data.get(module, True)  # Default enabled
+    key = (guild_id, module)
+    if key not in _modules_cache:
+        data = load_json(f"data/{guild_id}/modules.json", {})
+        # Populate all keys from this guild's file in one go
+        for mod, enabled in data.items():
+            _modules_cache[(guild_id, mod)] = enabled
+        # If the requested module wasn't in the file, default to True
+        _modules_cache.setdefault(key, True)
+    return _modules_cache[key]
 
 # Internal cog key → module file key mapping
 # whispers=highlights, anchors=sticky, essence=economy
@@ -78,10 +94,17 @@ async def global_access_check(ctx):
         return False
     if ctx.author.id in bot.BOT_OWNERS or ctx.author.id == ctx.guild.owner_id:
         return True
+    # Load access.json once and handle both the empty-list fast-path and
+    # the full membership check without a second file read.
     data = load_json(f"data/{ctx.guild.id}/access.json", {"users": [], "roles": []})
     if not data["users"] and not data["roles"]:
         return True
-    return await is_allowed(ctx)
+    if ctx.author.id in data.get("users", []):
+        return True
+    user_role_ids = {r.id for r in ctx.author.roles}
+    if user_role_ids & set(data.get("roles", [])):
+        return True
+    return False
 
 # ── Events ────────────────────────────────────────────────────────────────────
 @bot.event

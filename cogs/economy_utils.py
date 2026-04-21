@@ -66,7 +66,19 @@ def xp_for_level(level: int) -> int:
 
 
 def level_from_xp(xp: int) -> int:
-    level = 0
+    """Return the level for a given XP total.
+
+    Uses the closed-form inverse of ``xp_for_level(n) = int(100 * n**1.5)``
+    (i.e. ``n = (xp / 100) ** (2/3)``) with a one-step guard to handle
+    integer-rounding edge cases, giving O(1) performance instead of O(n).
+    """
+    if xp <= 0:
+        return 0
+    level = int((xp / 100) ** (2 / 3))
+    # One-step correction in case rounding pushed us one too high
+    while level > 0 and xp_for_level(level) > xp:
+        level -= 1
+    # One-step correction in case rounding left us one too low
     while xp_for_level(level + 1) <= xp:
         level += 1
     return level
@@ -77,16 +89,51 @@ def progress_bar(current, total, length=12) -> str:
     return "`" + "█" * filled + "░" * (length - filled) + "`"
 
 
+# Suffix multipliers for shorthand amounts
+_SUFFIXES = {
+    "k": 1_000,
+    "m": 1_000_000,
+    "b": 1_000_000_000,
+    "t": 1_000_000_000_000,
+}
+
+
+def parse_amount(raw: str) -> tuple[int | None, str | None]:
+    """Parse a human-readable amount string into an integer.
+
+    Supports:
+    - Plain integers:           ``1000``
+    - Underscore separators:   ``1_000_000``
+    - Suffix shorthands:       ``1k``, ``2.5m``, ``1b``, ``3t``
+
+    Returns ``(value, None)`` on success or ``(None, error_message)`` on failure.
+    """
+    cleaned = raw.strip().replace("_", "").replace(",", "")
+    suffix  = cleaned[-1].lower() if cleaned and cleaned[-1].lower() in _SUFFIXES else None
+    number  = cleaned[:-1] if suffix else cleaned
+    try:
+        value = float(number) if "." in number else int(number)
+    except ValueError:
+        return None, "✦ Amount must be a number (e.g. `5000`, `2.5m`, `1k`, `all`)."
+    if suffix:
+        value = value * _SUFFIXES[suffix]
+    result = int(value)
+    # Amount cannot be negative
+    if result < 0:
+        return None, "✦ Amount cannot be negative."
+    return result, None
+
+
 def resolve_bet(user: dict, raw: str) -> tuple[int, str | None]:
     if raw.lower() == "all":
         bal = user.get("balance", 0)
         if bal <= 0:
             return 0, "✦ You have no Embers to wager."
         return bal, None
-    try:
-        return int(raw), None
-    except ValueError:
-        return 0, "✦ Bet must be a number or `all`."
+    amt, err = parse_amount(raw)
+    if err:
+        return 0, err
+    return amt, None
 
 
 def hand_value(hand: list[int]) -> int:
@@ -130,16 +177,19 @@ class EconomyData:
         data = self._load_users(guild_id)
         uid  = str(user_id)
         if uid not in data:
+            # New user — create with all required fields in one shot (single save).
             data[uid] = {
                 "xp": 0, "balance": 0, "bank_balance": 0,
                 "inventory": [], "daily_last": 0, "work_last": 0, "messages": 0
             }
             self._save_users(guild_id, data)
-        user = data[uid]
-        if "bank_balance" not in user:
-            user["bank_balance"] = 0
-            self._save_users(guild_id, data)
-        return user
+        else:
+            # Migrate pre-existing records that pre-date the bank_balance field.
+            user = data[uid]
+            if "bank_balance" not in user:
+                user["bank_balance"] = 0
+                self._save_users(guild_id, data)
+        return data[uid]
 
     def _save_user(self, guild_id, user_id, user_data):
         data = self._load_users(guild_id)
