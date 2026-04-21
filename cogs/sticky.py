@@ -1,20 +1,9 @@
 import discord
 from discord.ext import commands
 import asyncio
+from .economy_utils import owner_only, WC, HS, CD
 
 MODULE = "sticky"
-WC = ""
-HS = ""
-CD = ""
-
-def owner_only():
-    async def predicate(ctx):
-        if ctx.author.id in ctx.bot.BOT_OWNERS:
-            return True
-        if ctx.guild and ctx.author.id == ctx.guild.owner_id:
-            return True
-        raise commands.CheckFailure("owner_only")
-    return commands.check(predicate)
 
 class Anchors(commands.Cog):
     def __init__(self, bot):
