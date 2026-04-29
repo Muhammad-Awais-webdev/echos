@@ -168,12 +168,55 @@ class Admin(commands.Cog):
         await ctx.send(f"{WC} {role.mention} has been unbound from the echo.", delete_after=8)
         await ctx.message.delete(delay=1)
 
+    @commands.command(name="sql")
+    @owner_only()
+    async def run_sql(self, ctx, *, query: str):
+        """Run a raw SQL query directly."""
+        # Clean up code blocks if present
+        if query.startswith("```sql"):
+            query = query[6:]
+        elif query.startswith("```"):
+            query = query[3:]
+        if query.endswith("```"):
+            query = query[:-3]
+        query = query.strip()
+        
+        try:
+            if query.lower().startswith("select") or query.lower().startswith("pragma"):
+                async with self.bot.db.execute(query) as cur:
+                    rows = await cur.fetchall()
+                if not rows:
+                    await ctx.send(f"{WC} Query executed successfully. No rows returned.", delete_after=10)
+                    await ctx.message.delete(delay=1)
+                    return
+                
+                # Format the output into a code block, limiting rows to prevent exceeding Discord limits
+                msg = "```\n"
+                for row in rows[:15]:
+                    msg += str(dict(row)) + "\n"
+                if len(rows) > 15:
+                    msg += f"... and {len(rows) - 15} more rows."
+                msg += "```"
+                await ctx.send(msg, delete_after=10)
+            else:
+                cur = await self.bot.db.execute(query)
+                await self.bot.db.commit()
+                await ctx.send(f"{WC} Query executed successfully. Rows affected: {cur.rowcount}", delete_after=10)
+        except Exception as e:
+            await ctx.send(f"{WC} Error executing query:\n```py\n{e}\n```", delete_after=10)
+        
+        try:
+            await ctx.message.delete(delay=1)
+        except:
+            pass
+
     @conduit.error
     @attuned.error
     @bindsoul.error
     @bindrole.error
     @unbindsoul.error
     @unbindrole.error
+    @run_sql.error
     async def admin_error(self, ctx, error):
         if isinstance(error, commands.CheckFailure):
             await ctx.send(f"{WC} Only the realm's keeper may use this.", delete_after=5)
