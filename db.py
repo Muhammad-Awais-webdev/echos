@@ -114,6 +114,14 @@ CREATE TABLE IF NOT EXISTS bounties (
     amount     INTEGER NOT NULL CHECK (amount > 0)
 );
 
+-- Highlights set by users
+CREATE TABLE IF NOT EXISTS highlights (
+    guild_id INTEGER NOT NULL,
+    user_id  INTEGER NOT NULL,
+    word     TEXT    NOT NULL,
+    PRIMARY KEY (guild_id, user_id, word)
+);
+
 -- ── Indexes ────────────────────────────────────────────────────────────────
 -- Leaderboard queries sort the full guild set; these make them fast.
 CREATE INDEX IF NOT EXISTS idx_users_xp      ON economy_users (guild_id, xp DESC);
@@ -125,6 +133,8 @@ CREATE INDEX IF NOT EXISTS idx_cooldowns_user ON cooldowns  (guild_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_shop_guild     ON shop_items (guild_id);
 -- Bounties are queried by target
 CREATE INDEX IF NOT EXISTS idx_bounties_target ON bounties (guild_id, target_id);
+-- highlights are queried by user
+CREATE INDEX IF NOT EXISTS idx_highlights_guild ON highlights (guild_id);
 """
 
 
@@ -470,3 +480,68 @@ async def get_permission_grants(db, guild_id: int, name: Permission) -> dict:
         "users": [r["grantee_id"] for r in rows if r["grantee_type"] == "user"],
         "roles": [r["grantee_id"] for r in rows if r["grantee_type"] == "role"],
     }
+
+
+async def get_highlights(db, guild_id: int, user_id: int) -> list[str]:
+    async with db.execute(
+        "SELECT word FROM highlights WHERE guild_id=? AND user_id=?",
+        (guild_id, user_id),
+    ) as cur:
+        rows = await cur.fetchall()
+    return [r["word"] for r in rows]
+
+async def get_all_highlights(db, guild_id: int) -> dict[int, list[str]]:
+    async with db.execute(
+        "SELECT user_id, word FROM highlights WHERE guild_id=?",
+        (guild_id,),
+    ) as cur:
+        rows = await cur.fetchall()
+    result: dict[int, list[str]] = {}
+    for r in rows:
+        result.setdefault(r["user_id"], []).append(r["word"])
+    return result
+
+async def add_highlight(db, guild_id: int, user_id: int, word: str) -> bool:
+    async with db.execute(
+        "SELECT 1 FROM highlights WHERE guild_id=? AND user_id=? AND word=?",
+        (guild_id, user_id, word),
+    ) as cur:
+        exists = await cur.fetchone()
+    if exists:
+        return False
+    await db.execute(
+        "INSERT INTO highlights (guild_id, user_id, word) VALUES (?, ?, ?)",
+        (guild_id, user_id, word),
+    )
+    await db.commit()
+    return True
+
+async def remove_highlight(db, guild_id: int, user_id: int, word: str) -> bool:
+    async with db.execute(
+        "SELECT 1 FROM highlights WHERE guild_id=? AND user_id=? AND word=?",
+        (guild_id, user_id, word),
+    ) as cur:
+        exists = await cur.fetchone()
+    if not exists:
+        return False
+    await db.execute(
+        "DELETE FROM highlights WHERE guild_id=? AND user_id=? AND word=?",
+        (guild_id, user_id, word),
+    )
+    await db.commit()
+    return True
+
+async def clear_highlights(db, guild_id: int, user_id: int):
+    await db.execute(
+        "DELETE FROM highlights WHERE guild_id=? AND user_id=?",
+        (guild_id, user_id),
+    )
+    await db.commit()
+
+async def count_highlights(db, guild_id: int, user_id: int) -> int:
+    async with db.execute(
+        "SELECT COUNT(*) FROM highlights WHERE guild_id=? AND user_id=?",
+        (guild_id, user_id),
+    ) as cur:
+        row = await cur.fetchone()
+    return row[0]
