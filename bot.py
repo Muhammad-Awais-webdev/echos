@@ -14,7 +14,11 @@ load_dotenv()
 TOKEN = os.environ['DISCORD_TOKEN']
 
 BOT_OWNERS = {
-    615675092810334249, 713421146896203859, 952049826089037894, 680811905815674931
+    615675092810334249, # Bella
+    713421146896203859, # Sear
+    952049826089037894, # Cyclone
+    680811905815674931,  # Midnight
+    324442386816172035  # Mystic
 }
 
 # ── Intents ───────────────────────────────────────────────────────────────────
@@ -76,7 +80,7 @@ async def on_command_error(ctx, error):
 
 # ── Load cogs ─────────────────────────────────────────────────────────────────
 _COGS = [
-    "cogs.highlights",
+    "cogs.whispers",
     "cogs.sticky",
     "cogs.economy_xp",
     "cogs.economy_wallet",
