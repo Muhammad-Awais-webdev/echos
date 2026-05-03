@@ -2,6 +2,7 @@ import discord
 from discord.ext import commands
 import asyncio
 from .economy_utils import owner_only, WC, HS, CD
+import db as database
 
 MODULE = "sticky"
 
@@ -29,7 +30,9 @@ class Anchors(commands.Cog):
     async def on_message(self, message: discord.Message):
         if message.author.bot or not message.guild:
             return
-        if not self.bot.is_module_enabled(message.guild.id, MODULE):
+
+        is_module_enabled = await database.is_module_enabled(self.bot.db, message.guild.id, MODULE)
+        if not is_module_enabled:
             return
 
         data = self._load(message.guild.id)
@@ -61,7 +64,8 @@ class Anchors(commands.Cog):
     @commands.command(name="anchor")
     @owner_only()
     async def anchor(self, ctx, *, content: str):
-        if not self.bot.is_module_enabled(ctx.guild.id, MODULE):
+        is_module_enabled = await database.is_module_enabled(self.bot.db, message.guild.id, MODULE)
+        if not is_module_enabled:
             return await ctx.send(f"{WC} Anchors are silenced.", delete_after=5)
 
         data = self._load(ctx.guild.id)
