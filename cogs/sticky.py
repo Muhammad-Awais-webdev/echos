@@ -64,7 +64,7 @@ class Anchors(commands.Cog):
     @commands.command(name="anchor")
     @owner_only()
     async def anchor(self, ctx, *, content: str):
-        is_module_enabled = await database.is_module_enabled(self.bot.db, message.guild.id, MODULE)
+        is_module_enabled = await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE)
         if not is_module_enabled:
             return await ctx.send(f"{WC} Anchors are silenced.", delete_after=5)
 
