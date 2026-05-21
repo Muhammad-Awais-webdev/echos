@@ -139,18 +139,37 @@ class EssenceWallet(commands.Cog):
             return
         user   = await database.get_user(self.bot.db, ctx.guild.id, ctx.author.id)
         wallet = user.get("balance", 0)
+        bank   = user.get("bank_balance", 0)
+        total_wealth = wallet + bank
+        bank_limit = int(total_wealth * 0.75)
+        max_deposit = max(0, bank_limit - bank)
+
         if amount.lower() == "all":
-            amt = wallet
+            amt = min(wallet, max_deposit)
         else:
             amt, err = parse_amount(amount)
             if err:
                 return await ctx.send(err)
+
         if amt <= 0:
+            if bank >= bank_limit:
+                return await ctx.send(
+                    f"✦ Your vault has reached its limit. Bank balance (**{bank:,}**) "
+                    f"is already at or above 75% of your total wealth (**{total_wealth:,}**)."
+                )
             return await ctx.send("✦ Must deposit more than 0.")
+
         if wallet < amt:
             return await ctx.send(f"✦ Not enough in your wallet. You hold **{wallet:,}**.")
+
+        if bank + amt > bank_limit:
+            return await ctx.send(
+                f"✦ Your vault cannot exceed 75% of your total wealth (**{bank_limit:,}** Embers). "
+                f"You can deposit at most **{max_deposit:,}** Embers."
+            )
+
         user["balance"]      = wallet - amt
-        user["bank_balance"] = user.get("bank_balance", 0) + amt
+        user["bank_balance"] = bank + amt
         await database.save_user(self.bot.db, user)
         embed = discord.Embed(
             title=f"{WC} Embers Secured {WC}",
@@ -199,12 +218,14 @@ class EssenceWallet(commands.Cog):
             return
         target = member or ctx.author
         user   = await database.get_user(self.bot.db, ctx.guild.id, target.id)
+        total_wealth = user['balance'] + user['bank_balance']
+        bank_limit = int(total_wealth * 0.75)
         embed  = discord.Embed(
             title=f"{WC} Ember Vault — {target.display_name} {WC}",
             description=(
                 f"{FD} **Wallet:** {user['balance']:,} Embers\n"
-                f"{WS} **Vault:** {user['bank_balance']:,} Embers\n\n"
-                f"**Total:** {user['balance'] + user['bank_balance']:,} Embers"
+                f"{WS} **Vault:** {user['bank_balance']:,} / {bank_limit:,} Embers (Max 75%)\n\n"
+                f"**Total Wealth:** {total_wealth:,} Embers"
             ),
             color=discord.Color.from_rgb(208, 208, 208),
         )
@@ -298,12 +319,14 @@ class EssenceWallet(commands.Cog):
         if member.id in PROTECTED_USERS:
             penalty = min(max(1, int(robber["balance"] * ROB_FAIL_PENALTY)), robber["balance"])
             robber["balance"] = max(0, robber["balance"] - penalty)
+            victim["balance"] = victim.get("balance", 0) + penalty
             await database.save_user(self.bot.db, robber)
+            await database.save_user(self.bot.db, victim)
             embed = discord.Embed(
                 title=f"{CD} The Shadows Betrayed You {CD}",
                 description=(
                     f"{WC} You were caught in the act. **{member.display_name}** turned the echo against you.\n"
-                    f"You lost **{penalty:,} Embers** as punishment. {CD}\n\n"
+                    f"You lost **{penalty:,} Embers** as punishment, which were granted to **{member.display_name}**! {CD}\n\n"
                     f"Your wallet: **{robber['balance']:,}**"
                 ),
                 color=discord.Color.from_rgb(208, 208, 208),
@@ -342,12 +365,14 @@ class EssenceWallet(commands.Cog):
         else:
             penalty = min(max(1, int(robber["balance"] * ROB_FAIL_PENALTY)), robber["balance"])
             robber["balance"] = max(0, robber["balance"] - penalty)
+            victim["balance"] = victim.get("balance", 0) + penalty
             await database.save_user(self.bot.db, robber)
+            await database.save_user(self.bot.db, victim)
             embed = discord.Embed(
                 title=f"{CD} The Shadows Betrayed You {CD}",
                 description=(
                     f"{WC} You were caught in the act. **{member.display_name}** turned the echo against you.\n"
-                    f"You lost **{penalty:,} Embers** as punishment. {CD}\n\n"
+                    f"You lost **{penalty:,} Embers** as punishment, which were granted to **{member.display_name}**! {CD}\n\n"
                     f"Your wallet: **{robber['balance']:,}**"
                 ),
                 color=discord.Color.from_rgb(208, 208, 208),
