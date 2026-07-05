@@ -135,6 +135,14 @@ CREATE INDEX IF NOT EXISTS idx_shop_guild     ON shop_items (guild_id);
 CREATE INDEX IF NOT EXISTS idx_bounties_target ON bounties (guild_id, target_id);
 -- highlights are queried by user
 CREATE INDEX IF NOT EXISTS idx_highlights_guild ON highlights (guild_id);
+
+-- Channel whitelist: if rows exist for a guild, only those channels can use the bot.
+-- Empty = all channels allowed.
+CREATE TABLE IF NOT EXISTS channel_filters (
+    guild_id   INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, channel_id)
+);
 """
 
 
@@ -545,3 +553,34 @@ async def count_highlights(db, guild_id: int, user_id: int) -> int:
     ) as cur:
         row = await cur.fetchone()
     return row[0]
+
+
+# ── Channel filters ───────────────────────────────────────────────────────────
+
+async def get_allowed_channels(db, guild_id: int) -> list[int]:
+    async with db.execute(
+        "SELECT channel_id FROM channel_filters WHERE guild_id=?", (guild_id,)
+    ) as cur:
+        return [r["channel_id"] for r in await cur.fetchall()]
+
+
+async def add_allowed_channel(db, guild_id: int, channel_id: int):
+    await db.execute(
+        "INSERT OR IGNORE INTO channel_filters (guild_id, channel_id) VALUES (?, ?)",
+        (guild_id, channel_id),
+    )
+    await db.commit()
+
+
+async def remove_allowed_channel(db, guild_id: int, channel_id: int) -> bool:
+    cur = await db.execute(
+        "DELETE FROM channel_filters WHERE guild_id=? AND channel_id=?",
+        (guild_id, channel_id),
+    )
+    await db.commit()
+    return cur.rowcount > 0
+
+
+async def clear_allowed_channels(db, guild_id: int):
+    await db.execute("DELETE FROM channel_filters WHERE guild_id=?", (guild_id,))
+    await db.commit()

@@ -52,9 +52,11 @@ bot.save_json = save_json
 async def global_access_check(ctx):
     if ctx.guild is None:
         return False
-    # Bot owners and server owner always pass
     if ctx.author.id in bot.BOT_OWNERS or ctx.author.id == ctx.guild.owner_id:
         return True
+    allowed_channels = await database.get_allowed_channels(bot.db, ctx.guild.id)
+    if allowed_channels and ctx.channel.id not in allowed_channels:
+        return False
     role_ids = [r.id for r in ctx.author.roles]
     return await database.has_permission(
         bot.db, ctx.guild.id, Permission.USE_BOT, ctx.author.id, role_ids

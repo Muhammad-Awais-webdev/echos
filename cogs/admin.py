@@ -1,4 +1,6 @@
+import os
 import discord
+import aiosqlite
 from discord.ext import commands
 import db as database
 from enums import Permission, GranteeType
@@ -210,6 +212,91 @@ class Admin(commands.Cog):
         except:
             pass
 
+    # ── Backup / Restore ──────────────────────────────────────────────────────
+
+    @commands.command(name="backup")
+    @owner_only()
+    async def backup(self, ctx):
+        backup_path = "data/echos_backup.db"
+        async with aiosqlite.connect(backup_path) as dest:
+            await self.bot.db.backup(dest)
+        await ctx.send(
+            f"{WC} Database backup ready.",
+            file=discord.File(backup_path, filename="echos_backup.db"),
+            delete_after=60,
+        )
+        await ctx.message.delete(delay=1)
+
+    @commands.command(name="restore")
+    @owner_only()
+    async def restore(self, ctx):
+        if not ctx.message.attachments:
+            return await ctx.send(f"{WC} Attach a `.db` file to restore.", delete_after=8)
+        att = ctx.message.attachments[0]
+        if not att.filename.endswith(".db"):
+            return await ctx.send(f"{WC} Only `.db` files are accepted.", delete_after=8)
+
+        restore_path = "data/echos_restore.db"
+        await att.save(restore_path)
+
+        with open(restore_path, "rb") as f:
+            header = f.read(16)
+        if not header.startswith(b"SQLite format 3"):
+            os.remove(restore_path)
+            return await ctx.send(f"{WC} Invalid SQLite file.", delete_after=8)
+
+        async with aiosqlite.connect(restore_path) as src:
+            await src.backup(self.bot.db)
+        os.remove(restore_path)
+
+        await ctx.send(f"{WC} Database restored successfully. {WB}", delete_after=10)
+        await ctx.message.delete(delay=1)
+
+    # ── Channel whitelist ─────────────────────────────────────────────────────
+
+    @commands.command(name="allowchannel")
+    @owner_only()
+    async def allowchannel(self, ctx, channel: discord.TextChannel):
+        await database.add_allowed_channel(self.bot.db, ctx.guild.id, channel.id)
+        await ctx.send(f"{WC} {channel.mention} added to allowed channels. {WB}", delete_after=8)
+        await ctx.message.delete(delay=1)
+
+    @commands.command(name="denychannel")
+    @owner_only()
+    async def denychannel(self, ctx, channel: discord.TextChannel):
+        removed = await database.remove_allowed_channel(self.bot.db, ctx.guild.id, channel.id)
+        if not removed:
+            return await ctx.send(f"{WC} {channel.mention} is not in the allowed list.", delete_after=5)
+        await ctx.send(f"{WC} {channel.mention} removed from allowed channels.", delete_after=8)
+        await ctx.message.delete(delay=1)
+
+    @commands.command(name="channels")
+    @owner_only()
+    async def channels(self, ctx):
+        allowed = await database.get_allowed_channels(self.bot.db, ctx.guild.id)
+        embed = discord.Embed(
+            title=f"{WC} Allowed Channels {WC}",
+            color=discord.Color.from_rgb(208, 208, 208),
+        )
+        if not allowed:
+            embed.description = "All channels are allowed."
+        else:
+            mentions = []
+            for cid in allowed:
+                ch = ctx.guild.get_channel(cid)
+                mentions.append(ch.mention if ch else f"<#{cid}> (deleted)")
+            embed.description = "\n".join(mentions)
+        embed.set_footer(text="Empty list = all channels allowed. Owners bypass this.")
+        await ctx.send(embed=embed, delete_after=20)
+        await ctx.message.delete(delay=1)
+
+    @commands.command(name="clearchannels")
+    @owner_only()
+    async def clearchannels(self, ctx):
+        await database.clear_allowed_channels(self.bot.db, ctx.guild.id)
+        await ctx.send(f"{WC} Channel restrictions cleared. All channels now allowed.", delete_after=8)
+        await ctx.message.delete(delay=1)
+
     @conduit.error
     @attuned.error
     @bindsoul.error
@@ -217,6 +304,12 @@ class Admin(commands.Cog):
     @unbindsoul.error
     @unbindrole.error
     @run_sql.error
+    @backup.error
+    @restore.error
+    @allowchannel.error
+    @denychannel.error
+    @channels.error
+    @clearchannels.error
     async def admin_error(self, ctx, error):
         if isinstance(error, commands.CheckFailure):
             await ctx.send(f"{WC} Only the realm's keeper may use this.", delete_after=5)
