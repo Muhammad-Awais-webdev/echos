@@ -5,7 +5,6 @@ from collections import Counter
 from typing import Optional
 import time
 import logging
-from pathlib import Path
 
 from . import familiars
 
@@ -20,9 +19,8 @@ from .economy_utils import (
 
 logger = logging.getLogger(__name__)
 
-ART = Path(__file__).resolve().parents[1] / "assets" / "reliquary"
 # Pin the artwork so every page can use the same public image without a new upload.
-CATALOGUE_ART_URL = (
+ART_URL = (
     "https://raw.githubusercontent.com/Muhammad-Awais-webdev/echos/"
     "126cf1622f5c1ada22a656ba5b058de00d9047d2/assets/reliquary"
 )
@@ -31,24 +29,11 @@ RARITY_COLORS = {"Common": 0xA7BB97, "Uncommon": 0xE0A973, "Rare": 0x99B8EA, "Le
 
 async def send_card(send, embed, *, art=None, full_image=False, **kwargs):
     if art:
-        try:
-            file = discord.File(ART / f"{art}.jpg")
-        except OSError:
-            file = None
-        if file:
-            illustrated = embed.copy()
-            url = f"attachment://{file.filename}"
-            if full_image:
-                illustrated.set_image(url=url)
-            else:
-                illustrated.set_thumbnail(url=url)
-            try:
-                return await send(embed=illustrated, file=file, **kwargs)
-            except discord.Forbidden as error:
-                if error.code != 50013:  # Missing Permissions
-                    raise
-            finally:
-                file.close()
+        url = f"{ART_URL}/{art}.jpg"
+        if full_image:
+            embed.set_image(url=url)
+        else:
+            embed.set_thumbnail(url=url)
     try:
         return await send(embed=embed, **kwargs)
     except discord.Forbidden as error:
@@ -57,6 +42,8 @@ async def send_card(send, embed, *, art=None, full_image=False, **kwargs):
     # An embed permission failure should still leave the command usable in text.
     lines = [embed.title, embed.description, *(f"{field.name}\n{field.value}" for field in embed.fields),
              embed.footer.text]
+    if art:
+        lines.append(f"[View artwork]({url})")
     return await send("\n\n".join(line for line in lines if line)[:2000], **kwargs)
 
 
@@ -80,19 +67,42 @@ def shop_error(reference):
     return f"{WC} Echo couldn’t complete that shop request. Reference: `{reference}`."
 
 
-def catalogue_pages(guild, relics):
+def stock_pages(stock, *, buying=False):
+    quantities = {key: count for key, count, _ in stock}
+
     def stock_row(key):
         item = familiars.SHOP[key]
-        return (
-            item.name,
-            f"{item.effect}\n{FD} **{item.price:,} Embers** · {item.rarity} · `!bind {key}`",
-            key,
-        )
+        count = quantities.get(key, 0)
+        unit = ("egg" if count == 1 else "eggs") if key in familiars.EGGS else ("charge" if count == 1 else "charges")
+        status = f"**Owned · {count} {unit}**" if count else "**Not owned**"
+        action = f"{FD} **{item.price:,} Embers** · `!bind {key}`"
+        if not buying and count:
+            action = f"`!hatch {key}`" if key in familiars.EGGS else "Used automatically on eligible actions."
+        return item.name, f"{item.effect}\n{item.rarity} · {status}\n{action}", key
 
-    pages = [
+    return [
         ("Power-ups", [stock_row(key) for key in familiars.SHOP if key not in familiars.EGGS]),
         ("Familiar eggs", [stock_row(key) for key in familiars.EGGS]),
     ]
+
+
+def familiar_pages(stock):
+    owned = {key: (count, equipped) for key, count, equipped in stock}
+    rows = []
+    for key, pet in familiars.PETS.items():
+        count, equipped = owned.get(key, (0, False))
+        if equipped:
+            status = f"**Owned ×{count} · Equipped**"
+        elif count:
+            status = f"**Owned ×{count}** · `!pet {key}`"
+        else:
+            status = "**Not hatched** · Find in a Moss or Astral Egg."
+        rows.append((pet.name, f"{pet.rarity} · {status}\n{pet.effect}", key))
+    return [("Familiars", rows)]
+
+
+def catalogue_pages(guild, relics, stock=()):
+    pages = stock_pages(stock, buying=True)
     server_rows = []
     for item in relics:
         effect = "Collectible relic."
@@ -111,10 +121,11 @@ def catalogue_pages(guild, relics):
 
 
 class Catalogue(discord.ui.LayoutView):
-    def __init__(self, owner, pages):
+    def __init__(self, owner, pages, *, title="The Reliquary"):
         super().__init__(timeout=180)
         self.owner = owner
         self.pages = pages
+        self.title = title
         self.page = 0
         self.lock = asyncio.Lock()
 
@@ -122,14 +133,14 @@ class Catalogue(discord.ui.LayoutView):
         self.clear_items()
         heading, rows = self.pages[self.page]
         container = discord.ui.Container(
-            discord.ui.TextDisplay(f"## {RB} The Reliquary {WB}\n**{heading}**"),
+            discord.ui.TextDisplay(f"## {RB} {self.title} {WB}\n**{heading}**"),
             accent_color=0xB83E58,
         )
         for name, info, art in rows:
             container.add_item(discord.ui.Separator())
             text = discord.ui.TextDisplay(f"### {name}\n{info}")
             if art:
-                thumbnail = discord.ui.Thumbnail(f"{CATALOGUE_ART_URL}/{art}.jpg", description=name)
+                thumbnail = discord.ui.Thumbnail(f"{ART_URL}/{art}.jpg", description=name)
                 container.add_item(discord.ui.Section(text, accessory=thumbnail))
             else:
                 container.add_item(text)
@@ -163,7 +174,8 @@ class Catalogue(discord.ui.LayoutView):
 
             button.callback = navigate
             controls.add_item(button)
-        container.add_item(controls)
+        if len(self.pages) > 1:
+            container.add_item(controls)
         self.add_item(container)
 
     async def on_error(self, interaction, error, item):
@@ -191,7 +203,8 @@ class ReliquaryShop(commands.Cog):
                 return await send_card(ctx.send, detail(key), art=key)
             return await ctx.send(f"{WC} Browse `!shop` for the item keys.")
         relics = await database.get_shop_items(self.bot.db, ctx.guild.id)
-        catalogue = Catalogue(ctx.author.id, catalogue_pages(ctx.guild, relics))
+        stock = await familiars.inventory(self.bot.db, (ctx.guild.id, ctx.author.id))
+        catalogue = Catalogue(ctx.author.id, catalogue_pages(ctx.guild, relics, stock))
         catalogue.render()
         await ctx.send(view=catalogue)
 
@@ -265,30 +278,23 @@ class ReliquaryShop(commands.Cog):
             await database.add_inventory_item(self.bot.db, ctx.guild.id, ctx.author.id, item["name"], shop_item_id=item["id"])
             await ctx.send(f"{WC} **{item['name']}** has been bound to you for {FD} **{item['price']:,} Embers**. {RB}")
 
-    @commands.command(name="reliquary")
+    @commands.command(name="reliquary", aliases=["inventory"])
     async def reliquary(self, ctx, member: Optional[discord.Member] = None):
+        """See owned and missing boosts, eggs, and familiars."""
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return
         target = member or ctx.author
-        inv    = await database.get_inventory(self.bot.db, ctx.guild.id, target.id)
+        relics = await database.get_inventory(self.bot.db, ctx.guild.id, target.id)
         stock = await familiars.inventory(self.bot.db, (ctx.guild.id, target.id))
-        if not inv and not stock:
-            return await ctx.send(f"✦ **{target.display_name}**'s reliquary is empty.")
-        counts = Counter(inv)
-        lines  = [f"{WC} `×{c}` {n}" for n, c in counts.items()]
-        for key, quantity, equipped in stock:
-            if key in familiars.SHOP:
-                unit = "eggs" if key in familiars.EGGS else "charges"
-                lines.append(f"{YS} **{familiars.SHOP[key].name}** · {quantity} {unit}")
-            elif key in familiars.PETS:
-                lines.append(f"{WB} **{familiars.PETS[key].name}** ×{quantity}" + (" · Equipped" if equipped else ""))
-        embed  = discord.Embed(
-            title=f"{RB} Relics of {target.display_name} {WB}",
-            description="\n".join(lines),
-            color=discord.Color.from_rgb(208, 208, 208),
-        )
-        embed.set_footer(text="Echo remembers what you carry.")
-        await ctx.send(embed=embed)
+        pages = stock_pages(stock) + familiar_pages(stock)
+        if relics:
+            rows = [(discord.utils.escape_markdown(name[:200]), f"**Owned ×{count}**", None)
+                    for name, count in Counter(relics).items()]
+            pages.extend(("Server relics", rows[i:i + 3]) for i in range(0, len(rows), 3))
+        name = discord.utils.escape_markdown(target.display_name)
+        catalogue = Catalogue(ctx.author.id, pages, title=f"Relics of {name}")
+        catalogue.render()
+        await ctx.send(view=catalogue)
 
     @commands.command()
     async def hatch(self, ctx, egg: str):
@@ -326,21 +332,10 @@ class ReliquaryShop(commands.Cog):
             embed = discord.Embed(title=f"{WB} {pet.name} equipped", description=pet.effect,
                                   color=RARITY_COLORS[pet.rarity])
             return await send_card(ctx.send, embed, art=key)
-        embed = discord.Embed(title=f"{WB} Your Familiars", color=0xD0D0D0)
-        active = None
-        for key, count, equipped in await familiars.inventory(self.bot.db, owner):
-            if key in familiars.PETS:
-                pet = familiars.PETS[key]
-                equip_text = "Equipped" if equipped else f"`!pet {key}`"
-                embed.add_field(name=f"{pet.name} ×{count} · {pet.rarity}",
-                                value=f"{pet.effect}\n{equip_text}", inline=False)
-                if equipped:
-                    active = key
-        if active:
-            return await send_card(ctx.send, embed, art=active)
-        if not embed.fields:
-            embed.description = "Your first familiar is waiting inside an egg. Browse `!shop`."
-        await ctx.send(embed=embed)
+        stock = await familiars.inventory(self.bot.db, owner)
+        catalogue = Catalogue(ctx.author.id, familiar_pages(stock), title="Your Familiars")
+        catalogue.render()
+        await ctx.send(view=catalogue)
 
     @commands.command(name="relicadd")
     @admin_only()
