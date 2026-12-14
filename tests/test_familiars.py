@@ -12,7 +12,7 @@ import aiosqlite
 
 import db
 from cogs import familiars as shop
-from cogs.economy_shop import ART, Catalogue, ReliquaryShop, catalogue_pages, detail, send_card
+from cogs.economy_shop import ART_URL, Catalogue, ReliquaryShop, catalogue_pages, detail, familiar_pages, send_card
 from enums import Cooldown
 
 
@@ -75,24 +75,19 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
             send = AsyncMock()
             await send_card(send, detail(key), art=key)
             payload = send.await_args.kwargs
-            self.assertEqual(payload["embed"].thumbnail.url, f"attachment://{key}.jpg")
-            with (ART / f"{key}.jpg").open("rb") as image:
-                self.assertEqual(image.read(2), b"\xff\xd8")
+            self.assertEqual(payload["embed"].thumbnail.url, f"{ART_URL}/{key}.jpg")
+            self.assertNotIn("file", payload)
 
-    async def test_shop_card_falls_back_if_discord_rejects_attachments(self):
-        response = SimpleNamespace(status=403, reason="Forbidden")
-        denied = discord.Forbidden(response, {"code": 50013, "message": "Missing Permissions"})
-        send = AsyncMock(side_effect=[denied, None])
-        await send_card(send, detail("moss"), art="moss")
-        payload = send.await_args.kwargs
-        self.assertNotIn("file", payload)
-        self.assertIsNone(payload["embed"].thumbnail.url)
-        self.assertIn("Hatch odds", payload["embed"].fields[-1].name)
+    async def test_hatch_card_uses_full_hosted_art(self):
+        send = AsyncMock()
+        await send_card(send, detail("owl"), art="owl", full_image=True)
+        self.assertEqual(send.await_args.kwargs["embed"].image.url, f"{ART_URL}/owl.jpg")
+        self.assertNotIn("file", send.await_args.kwargs)
 
     async def test_shop_card_falls_back_to_text_without_embed_permission(self):
         response = SimpleNamespace(status=403, reason="Forbidden")
         denied = discord.Forbidden(response, {"code": 50013, "message": "Missing Permissions"})
-        send = AsyncMock(side_effect=[denied, denied, None])
+        send = AsyncMock(side_effect=[denied, None])
         await send_card(send, detail("dawn"), art="dawn")
         self.assertIn("!bind dawn", send.await_args.args[0])
         self.assertNotIn("embed", send.await_args.kwargs)
@@ -133,3 +128,13 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(next_page.disabled)
         await previous.callback(interaction)
         self.assertEqual(catalogue.page, 0)
+
+    async def test_shop_and_familiar_pages_show_owned_and_missing_items(self):
+        stock = [("brooch", 3, 0), ("owl", 1, 1), ("fox", 2, 0)]
+        powers = catalogue_pages(None, [], stock)[0][1]
+        self.assertIn("Owned · 3 charges", powers[0][1])
+        self.assertIn("Not owned", powers[1][1])
+        rows = {key: description for _, description, key in familiar_pages(stock)[0][1]}
+        self.assertIn("Owned ×1 · Equipped", rows["owl"])
+        self.assertIn("!pet fox", rows["fox"])
+        self.assertIn("Not hatched", rows["dragon"])
