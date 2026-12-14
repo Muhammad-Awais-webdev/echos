@@ -20,10 +20,35 @@ ART = Path(__file__).resolve().parents[1] / "assets" / "reliquary"
 RARITY_COLORS = {"Common": 0xA7BB97, "Uncommon": 0xE0A973, "Rare": 0x99B8EA, "Legendary": 0xC5A2F3}
 
 
-def illustrated(key, embed):
-    file = discord.File(ART / f"{key}.jpg")
-    embed.set_thumbnail(url=f"attachment://{file.filename}")
-    return {"embed": embed, "file": file}
+async def send_card(send, embed, *, art=None, full_image=False, **kwargs):
+    if art:
+        try:
+            file = discord.File(ART / f"{art}.jpg")
+        except OSError:
+            file = None
+        if file:
+            illustrated = embed.copy()
+            url = f"attachment://{file.filename}"
+            if full_image:
+                illustrated.set_image(url=url)
+            else:
+                illustrated.set_thumbnail(url=url)
+            try:
+                return await send(embed=illustrated, file=file, **kwargs)
+            except discord.Forbidden as error:
+                if error.code != 50013:  # Missing Permissions
+                    raise
+            finally:
+                file.close()
+    try:
+        return await send(embed=embed, **kwargs)
+    except discord.Forbidden as error:
+        if error.code != 50013:
+            raise
+    # An embed permission failure should still leave the command usable in text.
+    lines = [embed.title, embed.description, *(f"{field.name}\n{field.value}" for field in embed.fields),
+             embed.footer.text]
+    return await send("\n\n".join(line for line in lines if line)[:2000], **kwargs)
 
 
 def detail(key):
@@ -39,7 +64,7 @@ def detail(key):
         embed.set_footer(text=f"Equip with !pet {key}. One familiar gives its bonus at a time.")
     else:
         embed.set_footer(text="Charges activate automatically and carry over between sessions.")
-    return illustrated(key, embed)
+    return embed
 
 
 class Catalogue(discord.ui.View):
@@ -55,7 +80,8 @@ class Catalogue(discord.ui.View):
         async def inspect(interaction):
             if interaction.user.id != self.owner:
                 return await interaction.response.send_message("Open your own catalogue with `!shop`.", ephemeral=True)
-            await interaction.response.send_message(**detail(menu.values[0]), ephemeral=True)
+            key = menu.values[0]
+            await send_card(interaction.response.send_message, detail(key), art=key, ephemeral=True)
 
         menu.callback = inspect
         self.add_item(menu)
@@ -69,20 +95,19 @@ class ReliquaryShop(commands.Cog):
     async def relics(self, ctx, key: str = ""):
         """Browse charms, eggs, familiars and server relics."""
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
-            return
+            return await ctx.send(f"{WC} The Reliquary is closed while the economy module is disabled. An Echo admin can enable it with `!conduit`.")
         if key:
             key = key.lower()
             if key in familiars.SHOP or key in familiars.PETS:
-                return await ctx.send(**detail(key))
+                return await send_card(ctx.send, detail(key), art=key)
             return await ctx.send(f"{WC} Browse `!shop` for the item keys.")
         embed = discord.Embed(title=f"{RB} The Reliquary {WB}", color=0xD0D0D0,
                               description="Choose an item below to see its artwork, effects and hatch odds.")
         for heading, keys in (("Power-ups", ("brooch", "dawn", "glass")), ("Familiar eggs", familiars.EGGS)):
             lines = [f"**{familiars.SHOP[k].name}** · {familiars.SHOP[k].price:,} Embers · `!bind {k}`" for k in keys]
             embed.add_field(name=f"{YS} {heading}", value="\n".join(lines), inline=False)
-        embed.set_image(url="attachment://collection.jpg")
         embed.set_footer(text="!reliquary shows your eggs and charges · !pets opens your collection")
-        await ctx.send(embed=embed, file=discord.File(ART / "collection.jpg"), view=Catalogue(ctx.author.id))
+        await send_card(ctx.send, embed, art="collection", full_image=True, view=Catalogue(ctx.author.id))
         items = await database.get_shop_items(self.bot.db, ctx.guild.id)
         if not items:
             return
@@ -105,7 +130,7 @@ class ReliquaryShop(commands.Cog):
                 inline=False,
             )
         embed.set_footer(text="Use !bind <id> to bind a relic. The echo awaits your choice.")
-        await ctx.send(embed=embed)
+        await send_card(ctx.send, embed)
 
     @commands.command(name="bind")
     async def bind(self, ctx, item_id: str):
@@ -121,7 +146,7 @@ class ReliquaryShop(commands.Cog):
             use = f"Use `!hatch {key}` to meet your familiar." if key in familiars.EGGS else item.effect
             embed = discord.Embed(title=f"{YS} {item.name} bound", color=RARITY_COLORS[item.rarity],
                                   description=f"{FD} **{item.price:,} Embers** spent.\n\n{use}")
-            return await ctx.send(**illustrated(key, embed))
+            return await send_card(ctx.send, embed, art=key)
         try:
             iid = int(item_id)
         except ValueError:
@@ -205,9 +230,8 @@ class ReliquaryShop(commands.Cog):
         pet = familiars.PETS[pet_key]
         embed = discord.Embed(title=f"{WB} {pet.name} hatched!", color=RARITY_COLORS[pet.rarity],
                               description=f"**{pet.rarity} familiar**\n{pet.effect}")
-        embed.set_image(url=f"attachment://{pet_key}.jpg")
         embed.set_footer(text="Your first familiar is equipped." if equipped else f"Equip with !pet {pet_key}.")
-        await ctx.send(embed=embed, file=discord.File(ART / f"{pet_key}.jpg"))
+        await send_card(ctx.send, embed, art=pet_key, full_image=True)
 
     @commands.command(name="pets", aliases=["pet"])
     async def pets(self, ctx, key: str = ""):
@@ -226,7 +250,7 @@ class ReliquaryShop(commands.Cog):
             pet = familiars.PETS[key]
             embed = discord.Embed(title=f"{WB} {pet.name} equipped", description=pet.effect,
                                   color=RARITY_COLORS[pet.rarity])
-            return await ctx.send(**illustrated(key, embed))
+            return await send_card(ctx.send, embed, art=key)
         embed = discord.Embed(title=f"{WB} Your Familiars", color=0xD0D0D0)
         active = None
         for key, count, equipped in await familiars.inventory(self.bot.db, owner):
@@ -238,7 +262,7 @@ class ReliquaryShop(commands.Cog):
                 if equipped:
                     active = key
         if active:
-            return await ctx.send(**illustrated(active, embed))
+            return await send_card(ctx.send, embed, art=active)
         if not embed.fields:
             embed.description = "Your first familiar is waiting inside an egg. Browse `!shop`."
         await ctx.send(embed=embed)

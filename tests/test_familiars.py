@@ -2,13 +2,16 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import discord
 
 import aiosqlite
 
 import db
 from cogs import familiars as shop
-from cogs.economy_shop import detail
+from cogs.economy_shop import ART, detail, send_card
 from enums import Cooldown
 
 
@@ -67,9 +70,27 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sum(weights.values()), 100)
             self.assertEqual(set(weights), set(shop.PETS))
         for key in (*shop.SHOP, *shop.PETS):
-            card = detail(key)
-            try:
-                self.assertEqual(card["embed"].thumbnail.url, "attachment://" + card["file"].filename)
-                self.assertEqual(card["file"].fp.read(2), b"\xff\xd8")
-            finally:
-                card["file"].close()
+            send = AsyncMock()
+            await send_card(send, detail(key), art=key)
+            payload = send.await_args.kwargs
+            self.assertEqual(payload["embed"].thumbnail.url, f"attachment://{key}.jpg")
+            with (ART / f"{key}.jpg").open("rb") as image:
+                self.assertEqual(image.read(2), b"\xff\xd8")
+
+    async def test_shop_card_falls_back_if_discord_rejects_attachments(self):
+        response = SimpleNamespace(status=403, reason="Forbidden")
+        denied = discord.Forbidden(response, {"code": 50013, "message": "Missing Permissions"})
+        send = AsyncMock(side_effect=[denied, None])
+        await send_card(send, detail("moss"), art="moss")
+        payload = send.await_args.kwargs
+        self.assertNotIn("file", payload)
+        self.assertIsNone(payload["embed"].thumbnail.url)
+        self.assertIn("Hatch odds", payload["embed"].fields[-1].name)
+
+    async def test_shop_card_falls_back_to_text_without_embed_permission(self):
+        response = SimpleNamespace(status=403, reason="Forbidden")
+        denied = discord.Forbidden(response, {"code": 50013, "message": "Missing Permissions"})
+        send = AsyncMock(side_effect=[denied, denied, None])
+        await send_card(send, detail("dawn"), art="dawn")
+        self.assertIn("!bind dawn", send.await_args.args[0])
+        self.assertNotIn("embed", send.await_args.kwargs)
