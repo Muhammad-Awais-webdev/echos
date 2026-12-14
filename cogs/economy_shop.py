@@ -3,6 +3,7 @@ from discord.ext import commands
 from collections import Counter
 from typing import Optional
 import time
+import logging
 from pathlib import Path
 
 from . import familiars
@@ -15,6 +16,8 @@ from .economy_utils import (
     admin_only, parse_amount,
 )
 
+
+logger = logging.getLogger(__name__)
 
 ART = Path(__file__).resolve().parents[1] / "assets" / "reliquary"
 RARITY_COLORS = {"Common": 0xA7BB97, "Uncommon": 0xE0A973, "Rare": 0x99B8EA, "Legendary": 0xC5A2F3}
@@ -67,6 +70,10 @@ def detail(key):
     return embed
 
 
+def shop_error(reference):
+    return f"{WC} Echo couldn’t complete that shop request. Reference: `{reference}`."
+
+
 class Catalogue(discord.ui.View):
     def __init__(self, owner):
         super().__init__(timeout=180)
@@ -86,6 +93,14 @@ class Catalogue(discord.ui.View):
         menu.callback = inspect
         self.add_item(menu)
 
+    async def on_error(self, interaction, error, item):
+        logger.error("Reliquary menu failed ref=%s", interaction.id, exc_info=error)
+        send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
+        try:
+            await send(shop_error(interaction.id), ephemeral=True)
+        except discord.HTTPException:
+            logger.warning("Could not deliver Reliquary menu error ref=%s", interaction.id)
+
 
 class ReliquaryShop(commands.Cog):
     def __init__(self, bot):
@@ -94,6 +109,7 @@ class ReliquaryShop(commands.Cog):
     @commands.command(name="relics", aliases=["shop"])
     async def relics(self, ctx, key: str = ""):
         """Browse charms, eggs, familiars and server relics."""
+        print(f"[reliquary] browse ref={ctx.message.id} guild={ctx.guild.id} channel={ctx.channel.id}", flush=True)
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return await ctx.send(f"{WC} The Reliquary is closed while the economy module is disabled. An Echo admin can enable it with `!conduit`.")
         if key:
@@ -131,6 +147,18 @@ class ReliquaryShop(commands.Cog):
             )
         embed.set_footer(text="Use !bind <id> to bind a relic. The echo awaits your choice.")
         await send_card(ctx.send, embed)
+
+    @relics.error
+    async def relics_error(self, ctx, error):
+        if not isinstance(error, commands.CommandInvokeError):
+            return
+        ctx.reliquary_error_reported = True
+        reference = ctx.message.id
+        logger.error("Reliquary browse failed ref=%s", reference, exc_info=error.original)
+        try:
+            await ctx.send(shop_error(reference))
+        except discord.HTTPException:
+            logger.warning("Could not deliver Reliquary error ref=%s", reference)
 
     @commands.command(name="bind")
     async def bind(self, ctx, item_id: str):

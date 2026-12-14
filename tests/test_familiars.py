@@ -6,12 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import discord
+from discord.ext import commands
 
 import aiosqlite
 
 import db
 from cogs import familiars as shop
-from cogs.economy_shop import ART, detail, send_card
+from cogs.economy_shop import ART, ReliquaryShop, detail, send_card
 from enums import Cooldown
 
 
@@ -94,3 +95,14 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         await send_card(send, detail("dawn"), art="dawn")
         self.assertIn("!bind dawn", send.await_args.args[0])
         self.assertNotIn("embed", send.await_args.kwargs)
+
+    async def test_shop_errors_log_detail_and_send_only_a_reference(self):
+        ctx = SimpleNamespace(message=SimpleNamespace(id=42), send=AsyncMock())
+        with self.assertLogs("cogs.economy_shop", level="ERROR") as logs:
+            await ReliquaryShop.relics_error(
+                None, ctx, commands.CommandInvokeError(RuntimeError("internal error detail"))
+            )
+        self.assertIn("ref=42", logs.output[0])
+        self.assertIn("internal error detail", logs.output[0])
+        self.assertIn("42", ctx.send.await_args.args[0])
+        self.assertNotIn("internal error detail", ctx.send.await_args.args[0])
