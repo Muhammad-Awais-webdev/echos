@@ -14,7 +14,6 @@ from .economy_utils import (
     WORK_LINES, owner_only, EconomyData, parse_amount
 )
 PROTECTED_USERS = {
-        713421146896203859,
         952049826089037894,
     }
 

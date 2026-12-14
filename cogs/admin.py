@@ -1,10 +1,13 @@
 import os
+import datetime
 import discord
 import aiosqlite
-from discord.ext import commands
+from discord.ext import commands, tasks
 import db as database
 from enums import Permission, GranteeType
 from .economy_utils import owner_only
+
+DB_BACKUP_CHANNEL_ID = 1541688764361875476
 
 MODULES = ["whispers", "anchors", "essence"]
 
@@ -96,6 +99,10 @@ class PanelView(discord.ui.View):
 class Admin(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.daily_db_backup.start()
+
+    def cog_unload(self):
+        self.daily_db_backup.cancel()
 
     # ── Module panel ──────────────────────────────────────────────────────────
 
@@ -220,11 +227,20 @@ class Admin(commands.Cog):
         backup_path = "data/echos_backup.db"
         async with aiosqlite.connect(backup_path) as dest:
             await self.bot.db.backup(dest)
-        await ctx.send(
-            f"{WC} Database backup ready.",
-            file=discord.File(backup_path, filename="echos_backup.db"),
-            delete_after=60,
-        )
+        channel = self.bot.get_channel(DB_BACKUP_CHANNEL_ID) or ctx.channel
+        try:
+            await channel.send(
+                f"{WC} Database backup ready (requested by {ctx.author.mention}).",
+                file=discord.File(backup_path, filename="echos_backup.db"),
+            )
+        except discord.Forbidden:
+            return await ctx.send(
+                f"{WC} Backup created, but I lack permission to post in {channel.mention} "
+                f"(need Attach Files there).",
+                delete_after=15,
+            )
+        if channel.id != ctx.channel.id:
+            await ctx.send(f"{WC} Backup sent to {channel.mention}.", delete_after=8)
         await ctx.message.delete(delay=1)
 
     @commands.command(name="restore")
@@ -251,6 +267,27 @@ class Admin(commands.Cog):
 
         await ctx.send(f"{WC} Database restored successfully. {WB}", delete_after=10)
         await ctx.message.delete(delay=1)
+
+    @tasks.loop(time=datetime.time(hour=0, minute=0))
+    async def daily_db_backup(self):
+        channel = self.bot.get_channel(DB_BACKUP_CHANNEL_ID)
+        if channel is None:
+            return
+        date_str = datetime.datetime.now().strftime("%Y-%m-%d")
+        backup_path = "data/echos_daily_backup.db"
+        async with aiosqlite.connect(backup_path) as dest:
+            await self.bot.db.backup(dest)
+        try:
+            await channel.send(
+                f"{WC} Daily database backup — {date_str}",
+                file=discord.File(backup_path, filename=f"echos_{date_str}.db"),
+            )
+        except discord.Forbidden:
+            print(f"[daily_db_backup] Missing permission to post in channel {DB_BACKUP_CHANNEL_ID}")
+
+    @daily_db_backup.before_loop
+    async def before_daily_db_backup(self):
+        await self.bot.wait_until_ready()
 
     # ── Channel whitelist ─────────────────────────────────────────────────────
 
