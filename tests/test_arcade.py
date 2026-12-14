@@ -42,16 +42,17 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
     async def test_vault_cipher_and_payout_ladder(self):
         for depth, (_, amount, length, count) in enumerate(VAULT_TIERS):
             self.assertEqual(amount, (100_000, 250_000, 750_000, 1_500_000, 3_000_000)[depth])
-            clue = [SIGILS[n % count] for n in range(length)]
+            alphabet = list(reversed(SIGILS[-count:]))
+            clue = [alphabet[n % count] for n in range(length)]
             with patch("cogs.arcade.random.choices", return_value=clue):
-                raw, _, answer = vault_puzzle(depth, 2)
+                raw, _, answer = vault_puzzle(depth, 2, alphabet)
             self.assertEqual(raw, clue)
             expected = (
                 clue,
                 clue[::-1],
                 clue[::2] + clue[1::2],
                 [symbol for n in range(length // 2) for symbol in (clue[n], clue[-n - 1])],
-                [SIGILS[(SIGILS.index(symbol) + 1) % count] for symbol in clue[::-1]],
+                [alphabet[(alphabet.index(symbol) + 1) % count] for symbol in clue[::-1]],
             )
             self.assertEqual(answer, expected[depth])
 

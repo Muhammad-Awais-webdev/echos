@@ -15,7 +15,12 @@ from .kindness_prompts import next_prompt
 
 LINES = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
 CLUSTERS = ("str", "ing", "art", "est", "ate", "all", "ore", "and")
-SIGILS = ("△", "□", "◇", "○", "⊕", "⊗", "⌘", "Ψ")
+SIGILS = (
+    "Ψ", "Ω", "ξ", "ζ", "Ϟ", "Ϡ", "Ϙ", "Ͼ",
+    "⌘", "⟐", "⧉", "⧖", "⨁", "⨳", "⋈", "⋔",
+    "ℵ", "℘", "℥", "∮", "∰", "⟡", "⫷", "⫸",
+    "♆", "♄", "♅", "⚚", "✧", "✶", "✺", "※",
+)
 VAULT_TIERS = (
     ("Outer Seal", 100_000, 4, 4),
     ("Mirror Seal", 250_000, 6, 5),
@@ -25,10 +30,9 @@ VAULT_TIERS = (
 )
 
 
-def vault_puzzle(depth, crew_size):
+def vault_puzzle(depth, crew_size, alphabet):
     """Return the raw clue, its instructions, and the required button sequence."""
-    _, _, length, alphabet_size = VAULT_TIERS[depth]
-    alphabet = SIGILS[:alphabet_size]
+    _, _, length, _ = VAULT_TIERS[depth]
     clue = random.choices(alphabet, k=max(length, crew_size))
     if depth == 0:
         return clue, "Read left to right.", clue
@@ -301,8 +305,9 @@ class Vault(Panel):
     async def puzzle(self, i):
         self.clear_items()
         self.step = 0
-        self.raw_clue, self.instructions, self.sequence = vault_puzzle(self.depth, len(self.crew))
-        for index, symbol in enumerate(SIGILS[:VAULT_TIERS[self.depth][3]]):
+        alphabet = random.sample(SIGILS, VAULT_TIERS[self.depth][3])
+        self.raw_clue, self.instructions, self.sequence = vault_puzzle(self.depth, len(self.crew), alphabet)
+        for index, symbol in enumerate(alphabet):
             self.button(symbol, self.press, symbol, row=index // 4)
         await self.update(i, self.clue())
 
