@@ -7,7 +7,7 @@ from . import familiars
 from .economy_utils import (
     MODULE, PAIR_MULTIPLIER, CARD_DECK,
     FD, RB, WB, WC, HS, CD, YS, WS, DM, FR,
-    hand_value, card_str, resolve_bet, parse_amount,
+    hand_value, card_str, resolve_bet, parse_wager,
 )
 
 DUEL_MAX_HP = 100
@@ -337,7 +337,7 @@ class EmbersGames(commands.Cog):
             return
         if member.bot or member == ctx.author:
             return await ctx.send("✦ You cannot challenge this soul.")
-        bet_amt, err = parse_amount(bet)
+        bet_amt, err = parse_wager(bet)
         if err:
             return await ctx.send(err)
         if bet_amt <= 0:
