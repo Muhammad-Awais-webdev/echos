@@ -55,7 +55,7 @@ class EssenceWallet(commands.Cog):
             return
         try:
             amount, balance, effects = await familiars.claim(
-                (ctx.guild.id, ctx.author.id), Cooldown.DAILY, random.randint(DAILY_MIN, DAILY_MAX)
+                (ctx.guild.id, ctx.author.id), Cooldown.DAILY, random.randint(DAILY_MIN, DAILY_MAX), ctx.channel.id,
             )
         except ValueError as error:
             return await ctx.send(f"{WC} {error}")
@@ -78,7 +78,7 @@ class EssenceWallet(commands.Cog):
             return
         try:
             amount, balance, effects = await familiars.claim(
-                (ctx.guild.id, ctx.author.id), Cooldown.WORK, random.randint(WORK_MIN, WORK_MAX)
+                (ctx.guild.id, ctx.author.id), Cooldown.WORK, random.randint(WORK_MIN, WORK_MAX), ctx.channel.id,
             )
         except ValueError as error:
             return await ctx.send(f"{WC} {error}")
@@ -296,20 +296,18 @@ class EssenceWallet(commands.Cog):
 
         robber   = await database.get_user(self.bot.db, ctx.guild.id, ctx.author.id)
         victim   = await database.get_user(self.bot.db, ctx.guild.id, member.id)
-        now      = time.time()
-        rob_last = await database.get_cooldown(self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.ROB)
-
-        if now - rob_last < ROB_COOLDOWN:
-            rem = ROB_COOLDOWN - (now - rob_last)
-            m   = int(rem // 60)
-            return await ctx.send(f"{WC} The echo watches. Lay low for **{m}m** before striking again.")
-
         victim_wallet = victim.get("balance", 0)
         if victim_wallet < 50:
             return await ctx.send(f"{CD} **{member.display_name}** keeps nothing in their wallet. The echo spares the cautious.")
 
-        # Burn the cooldown on any real attempt
-        await database.set_cooldown(self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.ROB, now)
+        if not await database.cooldown_exempt(
+            self.bot.db, ctx.guild.id, Cooldown.ROB, ctx.author.id, ctx.channel.id
+        ):
+            remaining = await database.start_cooldown(
+                self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.ROB, time.time(), ROB_COOLDOWN
+            )
+            if remaining:
+                return await ctx.send(f"{WC} The echo watches. Lay low for **{int(remaining // 60)}m**.")
 
         if member.id in PROTECTED_USERS:
             penalty = min(max(1, int(robber["balance"] * ROB_FAIL_PENALTY)), robber["balance"])
@@ -383,17 +381,6 @@ class EssenceWallet(commands.Cog):
         member = member or ctx.author
         await database.set_cooldown(self.bot.db, ctx.guild.id, member.id, Cooldown.ROB, 0.0)
         await ctx.send(f"{FD} Cooldown reset for **{member.display_name}**.")
-
-    @commands.command(name="giveembers", aliases=["gae", "ge"])
-    @admin_only()
-    async def give_embers(self, ctx, member: discord.Member, amount: str):
-        amt, err = parse_amount(amount)
-        if err:
-            return await ctx.send(err)
-        user = await database.get_user(self.bot.db, ctx.guild.id, member.id)
-        user["balance"] = user.get("balance", 0) + amt
-        await database.save_user(self.bot.db, user)
-        await ctx.send(f"{FD} Granted **{amt:,} Embers** to **{member.display_name}**.")
 
     @commands.command(name="setphase")
     @admin_only()

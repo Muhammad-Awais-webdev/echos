@@ -1,6 +1,7 @@
 """Discord party games. Word Rush uses the public-domain dwyl/english-words list."""
 import asyncio
 import random
+import time
 from collections import Counter
 from copy import copy
 from pathlib import Path
@@ -10,6 +11,7 @@ import discord
 from discord.ext import commands
 
 import db
+from enums import Cooldown
 from .economy_utils import CD, DM, FD, HS, MODULE, RB, WB, WC, WS, YS
 from .kindness_prompts import next_prompt
 
@@ -255,16 +257,17 @@ class Kindness(Panel):
             await i.followup.send("Thanks for making someone's day a little brighter.", ephemeral=True)
 
 
-async def award(event, guild, crew, amount, path=None):
+async def award(event, guild, crew, amount, path=None, *, channel_id=0):
     paid = []
     async with aiosqlite.connect(path or db.DB_PATH) as conn:
         await conn.execute("BEGIN IMMEDIATE")
         for user in crew:
+            exempt = await db.cooldown_exempt(conn, guild, Cooldown.HEIST_PAYOUT, user, channel_id)
             cursor = await conn.execute("""
-                INSERT OR IGNORE INTO heist_rewards SELECT ?, ?, ?, unixepoch()
-                WHERE NOT EXISTS (SELECT 1 FROM heist_rewards WHERE guild_id=? AND user_id=?
+                INSERT OR IGNORE INTO heist_rewards SELECT ?, ?, ?, CASE WHEN ? THEN 0 ELSE unixepoch() END
+                WHERE ? OR NOT EXISTS (SELECT 1 FROM heist_rewards WHERE guild_id=? AND user_id=?
                                   AND awarded_at > unixepoch()-3600)
-            """, (event, guild, user, guild, user))
+            """, (event, guild, user, exempt, exempt, guild, user))
             if cursor.rowcount:
                 await conn.execute("""
                     INSERT INTO economy_users(guild_id,user_id,balance) VALUES (?,?,?)
@@ -360,7 +363,7 @@ class Vault(Panel):
     async def cash(self, i):
         amount = VAULT_TIERS[self.depth][1]
         await i.response.defer()
-        paid = await award(self.message.id, self.ctx.guild.id, self.crew, amount)
+        paid = await award(self.message.id, self.ctx.guild.id, self.crew, amount, channel_id=self.ctx.channel.id)
         names = " ".join(f"<@{u}>" for u in paid)
         result = f"**{amount:,} Embers each** for {names}." if paid else "Everyone is on reward cooldown."
         if paid and len(paid) < len(self.crew):
@@ -470,19 +473,16 @@ class Arcade(commands.Cog):
         await panel.send(f"**A little kindness**\n{panel.prompt}")
 
     @commands.command()
-    @commands.cooldown(1, 120, commands.BucketType.guild)
     async def heist(self, ctx):
         """Gather a crew for the Ember Vault."""
         if not await db.is_module_enabled(ctx.bot.db, ctx.guild.id, MODULE):
             return await ctx.send(embed=game_embed("Ember Vault", "The economy is disabled here."))
+        if not await db.cooldown_exempt(ctx.bot.db, ctx.guild.id, Cooldown.HEIST, ctx.author.id, ctx.channel.id):
+            remaining = await db.start_cooldown(ctx.bot.db, ctx.guild.id, 0, Cooldown.HEIST, time.time(), 120)
+            if remaining:
+                return await ctx.send(embed=game_embed("Ember Vault", f"The vault reopens in {int(remaining) + 1}s."))
         panel = Vault(ctx)
         await panel.send(panel.roster())
-
-    @heist.error
-    async def heist_error(self, ctx, error):
-        if isinstance(error, commands.CommandOnCooldown):
-            return await ctx.send(embed=game_embed("Ember Vault", f"The vault reopens in {int(error.retry_after)+1}s."))
-        raise error
 
     async def survival(self, ctx):
         lobby = SurvivalLobby(ctx)

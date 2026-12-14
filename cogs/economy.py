@@ -397,17 +397,6 @@ class Essence(commands.Cog, EconomyData):
         self._save_user(ctx.guild.id, member.id, user)
         await ctx.send(f"{FD} Cooldown reset for **{member.display_name}**.")
 
-    @commands.command(name="giveembers", aliases=["gae", "ge"])
-    @admin_only()
-    async def give_embers(self, ctx, member: discord.Member, amount: str):
-        amt, err = parse_amount(amount)
-        if err:
-            return await ctx.send(err)
-        user = self._get_user(ctx.guild.id, member.id)
-        user["balance"] = user.get("balance", 0) + amt
-        self._save_user(ctx.guild.id, member.id, user)
-        await ctx.send(f"{FD} Granted **{amt:,} Embers** to **{member.display_name}**.")
-
     @commands.command(name="setphase")
     @admin_only()
     async def set_phase(self, ctx, member: discord.Member, level: int):

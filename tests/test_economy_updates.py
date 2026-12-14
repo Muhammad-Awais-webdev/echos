@@ -1,5 +1,6 @@
 import unittest
 import asyncio
+from types import SimpleNamespace
 import aiosqlite
 import random
 from unittest.mock import patch, MagicMock
@@ -30,6 +31,7 @@ class MockContext:
         self.author = author
         self.guild = guild
         self.bot = bot
+        self.channel = SimpleNamespace(id=10)
         self.sent_messages = []
         self.sent_embeds = []
 

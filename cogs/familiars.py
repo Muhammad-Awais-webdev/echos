@@ -137,13 +137,14 @@ async def inventory(conn, owner):
     """, owner)
 
 
-async def claim(owner, action, base):
+async def claim(owner, action, base, channel_id=0):
     daily = action == Cooldown.DAILY
     interval = 86400 if daily else WORK_COOLDOWN
     async with transaction() as conn:
         now = time.time()
         last = await db.get_cooldown(conn, *owner, action)
-        if now < last + interval:
+        exempt = await db.cooldown_exempt(conn, owner[0], action, owner[1], channel_id)
+        if not exempt and now < last + interval:
             raise ValueError(f"Your next reward is ready <t:{int(last + interval)}:R>.")
         pet = await companion(conn, owner)
         bonus = (pet.daily if daily else pet.hourly) if pet else 0
@@ -153,10 +154,11 @@ async def claim(owner, action, base):
             INSERT INTO economy_users(guild_id,user_id,balance) VALUES (?,?,?)
             ON CONFLICT(guild_id,user_id) DO UPDATE SET balance=balance+excluded.balance
         """, (*owner, amount))
-        await conn.execute("""
-            INSERT INTO cooldowns(guild_id,user_id,action,last_used) VALUES (?,?,?,?)
-            ON CONFLICT(guild_id,user_id,action) DO UPDATE SET last_used=excluded.last_used
-        """, (*owner, action, now))
+        if not exempt:
+            await conn.execute("""
+                INSERT INTO cooldowns(guild_id,user_id,action,last_used) VALUES (?,?,?,?)
+                ON CONFLICT(guild_id,user_id,action) DO UPDATE SET last_used=excluded.last_used
+            """, (*owner, action, now))
         rows = await conn.execute_fetchall("SELECT balance FROM economy_users WHERE guild_id=? AND user_id=?", owner)
         effects = []
         if boosted:

@@ -1,13 +1,19 @@
 import os
+import re
 import datetime
 import discord
 import aiosqlite
 from discord.ext import commands, tasks
 import db as database
-from enums import Permission, GranteeType
+from enums import Permission, GranteeType, Cooldown
 from .economy_utils import UNIVERSAL_OWNER, admin_only, is_admin, owner_only
 
 DB_BACKUP_CHANNEL_ID = 1541688764361875476
+
+COOLDOWN_COMMANDS = {
+    "gather": Cooldown.DAILY, "invoke": Cooldown.WORK, "rob": Cooldown.ROB,
+    "heist": Cooldown.HEIST, "heist-payout": Cooldown.HEIST_PAYOUT,
+}
 
 MODULES = ["whispers", "anchors", "essence"]
 
@@ -133,6 +139,63 @@ class Admin(commands.Cog):
         for start in range(0, max(1, len(rows)), 50):
             names = " ".join(f"<@{row[0]}>" for row in rows[start:start + 50])
             await ctx.send(f"Echo admins: {names or 'none'}", allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(aliases=["cd"], usage="<reset|off|on> <command> [@player|#channel|here|server]")
+    @admin_only()
+    async def cooldown(self, ctx, mode: str = "", command: str = "", scope: str = ""):
+        """Clear a timer or manage cooldown exemptions."""
+        mode = mode.lower()
+        name = command.lower().removeprefix("!")
+        action = COOLDOWN_COMMANDS.get(name)
+        if action is None or mode not in {"reset", "off", "on"}:
+            return await ctx.send(
+                "Use `!cooldown <reset|off|on> <command> [@player|#channel|here|server]`.\n"
+                "Commands: `gather`, `invoke`, `rob`, `heist` (lobby), `heist-payout`."
+            )
+
+        if not scope:
+            scope = "server" if action == Cooldown.HEIST else ctx.author.mention
+        if scope.lower() == "server":
+            kind, target_id, label = "server", 0, "this server"
+        elif scope.lower() == "here":
+            kind, target_id, label = "channel", ctx.channel.id, ctx.channel.mention
+        elif channel := re.fullmatch(r"<#([0-9]+)>", scope):
+            target = ctx.guild.get_channel_or_thread(int(channel[1]))
+            if target is None:
+                return await ctx.send("Choose a channel in this server.")
+            kind, target_id, label = "channel", target.id, target.mention
+        else:
+            try:
+                member = await commands.MemberConverter().convert(ctx, scope)
+            except commands.MemberNotFound:
+                return await ctx.send("Use a player mention, a channel mention, `here`, or `server`.")
+            kind, target_id, label = "player", member.id, member.mention
+
+        conn = self.bot.db
+        if mode == "reset":
+            if kind == "channel":
+                return await ctx.send("These timers are shared across channels. Use `off` to exempt this channel, or reset a player or the server.")
+            if action == Cooldown.HEIST and kind == "player":
+                return await ctx.send("The lobby timer is shared by the server. Reset it with `!cooldown reset heist server` or exempt the player with `off`.")
+            user_filter = " AND user_id=?" if kind == "player" else ""
+            params = (ctx.guild.id, target_id) if kind == "player" else (ctx.guild.id,)
+            if action == Cooldown.HEIST_PAYOUT:
+                # Keep the event receipts so a completed run cannot pay twice.
+                await conn.execute("UPDATE heist_rewards SET awarded_at=0 WHERE guild_id=?" + user_filter, params)
+            else:
+                await conn.execute("DELETE FROM cooldowns WHERE guild_id=? AND action=?" + user_filter,
+                                   (ctx.guild.id, action, *params[1:]))
+            result = f"Cleared the `{name}` cooldown for {label}."
+        elif mode == "off":
+            await conn.execute("INSERT OR IGNORE INTO cooldown_exemptions VALUES (?,?,?,?)",
+                               (ctx.guild.id, action, kind, target_id))
+            result = f"`{name}` now bypasses its cooldown for {label}."
+        else:
+            await conn.execute("DELETE FROM cooldown_exemptions WHERE guild_id=? AND action=? AND scope=? AND target_id=?",
+                               (ctx.guild.id, action, kind, target_id))
+            result = f"Removed the `{name}` exemption for {label}. Other exemptions can still apply."
+        await conn.commit()
+        await ctx.send(result, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="conduit")
     @admin_only()

@@ -13,6 +13,8 @@ class Cooldown(StrEnum):
     DAILY = "daily"
     WORK  = "work"
     ROB   = "rob"
+    HEIST = "heist"
+    HEIST_PAYOUT = "heist-payout"
 
 
 class ItemType(StrEnum):

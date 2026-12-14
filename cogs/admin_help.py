@@ -73,7 +73,7 @@ COMMAND_GUIDE = {
     "relicboost": "Create a purchasable relic that doubles XP for the specified hours.",
     "relicremove": "Remove a server relic from the shop by numeric ID.",
     "resetrobcd": "Reset the robbery cooldown for a member.",
-    "giveembers": "Add Embers to a member’s wallet using the specified amount.",
+    "cooldown": "Admin only. Clear a timer now with `!cooldown reset rob @player`. Use `off` or `on` to add or remove an exemption for a player, channel, `here`, or `server`. Supports gather, invoke, rob, heist lobbies, and heist-payout.",
     "setphase": "Set a member’s phase by updating their XP.",
     "addadmin": "Owner only. Grant a user bot-wide admin access.",
     "removeadmin": "Owner only. Revoke a user’s delegated admin access.",
