@@ -44,12 +44,18 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
         match = Match(SimpleNamespace(author=a), b, "Tic-Tac-Toe")
         interaction = SimpleNamespace(user=b, response=AsyncMock())
         await match.answer(interaction, True)
+        self.assertTrue(all(b.label == "\u200b" and b.emoji is None for b in match.children))
+        self.assertIn("Your turn", interaction.response.edit_message.await_args.kwargs["embed"].description)
         await match.move(interaction, 0)
         self.assertFalse(any(match.board))
         for user, pos in [(a, 0), (b, 3), (a, 1), (b, 4), (a, 2)]:
             interaction.user = user
             await match.move(interaction, pos)
-        self.assertEqual([button.label for button in match.children], ["Rematch"])
+        tiles, rematch = match.children[:9], match.children[9]
+        self.assertTrue(all(tile.disabled for tile in tiles))
+        self.assertEqual([str(tile.emoji) for tile in tiles[:3]], [match.board[0]] * 3)
+        self.assertNotEqual(tiles[0].emoji, tiles[3].emoji)
+        self.assertEqual(rematch.label, "Rematch")
 
     async def test_extensions_and_help(self):
         async with commands.Bot(command_prefix="!", intents=discord.Intents.none()) as bot:
