@@ -4,6 +4,83 @@ from discord.ext import commands
 from .economy_utils import CD, FD, HS, RB, WB, WC, WS, YS, admin_only
 
 
+COMMAND_GUIDE = {
+    "echo": "Open the paginated command guide. Pass a page name such as `games`, `events`, or `economy` to jump there.",
+    "heist": (
+        "**1. Recruit** — Open a 60-second lobby. Two to five players can join. The host presses Start.\n"
+        "**2. Break the seal** — Echo shows a row of symbols. On your turn, press the next symbol "
+        "from left to right. A wrong symbol or timeout ends the run.\n"
+        "**3. Vote** — Cash out for 40 Embers each or go deeper. A tie cashes out. The deeper seal "
+        "adds a symbol and reads right to left. Clear it for 90 Embers each.\n"
+        "**Payouts** — Entry is free. Each player can collect once per hour. The server can open one lobby every two minutes."
+    ),
+    "ttt": "Challenge one player to button-based Tic-Tac-Toe. Players alternate turns, and the board stays visible until the match ends.",
+    "connect4": "Challenge one player to Connect Four. Choose a numbered column and be the first to connect four pieces.",
+    "rps": "Challenge one player to Rock Paper Scissors. Picks are private, and the first player to win two rounds wins the match.",
+    "wholesome": "Draw a small, optional kindness prompt. Use Another idea for a fresh prompt, I did it for a private acknowledgment, or Dismiss to close it.",
+    "words": "Start a word game. `rush` is a race to three points, `longest` scores the longest valid entry, and `survival` is a turn-based elimination game.",
+    "relics": "Open with `!shop` or `!relics`. Inspect charms, eggs, and familiars from the dropdown or use `!shop <key>`. Server relics show numeric IDs.",
+    "bind": "Purchase a Reliquary item with Embers. Use the item ID for server relics or the key shown by `!shop` for a charm or egg.",
+    "hatch": "Hatch an egg from your Reliquary. Use `!hatch moss` or `!hatch astral` to roll for a familiar using that egg's displayed odds.",
+    "pets": "View your hatched familiars. Pass a pet key to equip it. One equipped familiar supplies its listed daily, hourly, or luck bonus.",
+    "leaderboard": "View a global ranking. Use `!leaderboard embers` for total wallet Embers or `!leaderboard xp` for progression.",
+    "richest": "Show the Ember leaderboard. Add `global` to include every server record.",
+    "hierarchy": "Show the progression ranking. Add `global` to compare every server record.",
+    "gather": "Claim your daily Ember reward. An equipped familiar and a Dawn Medallion can improve the payout.",
+    "invoke": "Claim your hourly Ember reward. An equipped familiar and a Violet Hourglass can improve the payout.",
+    "bal": "View your wallet and vault balances. Mention another member to inspect their public balance.",
+    "pay": "Transfer Embers from your wallet to another member.",
+    "bank": "View wallet, vault, and total Ember wealth.",
+    "deposit": "Move Embers from your wallet into the vault, subject to the vault limit.",
+    "withdraw": "Move Embers from your vault back into your wallet.",
+    "coinflip": "Wager Embers on a coin flip. A Butterfly Brooch or lucky familiar may reroll a losing result.",
+    "blackjack": "Play a button-based blackjack hand against Echo using an Ember wager.",
+    "slots": "Spin the Ember reels. A Butterfly Brooch or lucky familiar may reroll a losing spin.",
+    "duel": "Challenge another member to an Ember duel with turn-based combat choices.",
+    "roulette": "Wager Embers on a six-chamber risk game.",
+    "guess": "Wager Embers and guess Echo's number from 1 to 10.",
+    "rob": "Attempt to steal a portion of another member's wallet. Cooldowns and protected accounts apply.",
+    "reliquary": "Show owned relics, charm charges, eggs, and equipped familiars. Optionally mention another member.",
+    "bounty": "Inspect the active Ember bounty on a member.",
+    "bounty place": "Put Embers from your wallet toward a bounty on a member. A successful robbery can collect it.",
+    "presence": "Show your XP, phase, wallet and vault. Optionally mention another member.",
+    "whisper": "Save a word or phrase. Echo notifies you when it appears in eligible channels.",
+    "whispers": "List your saved whispers in this server.",
+    "whisperremove": "Remove one saved phrase from your whispers.",
+    "whisperclear": "Remove all your saved whispers in this server.",
+    "scroll": "Read Echo’s introduction to its features and find the privacy policy.",
+    "attune": "Open the command guide with access to the admin entries available to you.",
+    "conduit": "Open the control panel to toggle whispers, anchors, and the economy.",
+    "attuned": "Show who has access to Echo and where commands are allowed.",
+    "bindsoul": "Grant one member permission to use Echo.",
+    "bindrole": "Grant every holder of a role permission to use Echo.",
+    "unbindsoul": "Remove a member’s direct Echo access grant.",
+    "unbindrole": "Remove Echo access granted through a role.",
+    "allowchannel": "Add a channel to the allowed-channel list.",
+    "denychannel": "Remove a channel from the allowed-channel list.",
+    "channels": "List channels allowed to use Echo.",
+    "clearchannels": "Remove channel restrictions so eligible members can use Echo in every accessible channel.",
+    "anchor": "Set a message Echo keeps visible at the bottom of this channel.",
+    "anchorremove": "Remove the active anchor from this channel.",
+    "anchorview": "Preview the active anchor and its settings.",
+    "xprole": "Add or remove an XP-eligible role, or clear the role restrictions.",
+    "xproles": "List the roles eligible to earn XP in this server.",
+    "relicadd": "Create a server relic with an Ember price and name.",
+    "relicrole": "Create a purchasable relic that grants a Discord role.",
+    "relicboost": "Create a purchasable relic that doubles XP for the specified hours.",
+    "relicremove": "Remove a server relic from the shop by numeric ID.",
+    "resetrobcd": "Reset the robbery cooldown for a member.",
+    "giveembers": "Add Embers to a member’s wallet using the specified amount.",
+    "setphase": "Set a member’s phase by updating their XP.",
+    "addadmin": "Owner only. Grant a user bot-wide admin access.",
+    "removeadmin": "Owner only. Revoke a user’s delegated admin access.",
+    "admins": "Owner only. List the current delegated admins.",
+    "sql": "Owner only. Execute a SQL query against Echo’s database.",
+    "backup": "Owner only. Create an SQLite snapshot and send it to the backup channel.",
+    "restore": "Owner only. Replace Echo’s database with the attached SQLite backup.",
+}
+
+
 def category(command):
     if command.checks or (command.parent and command.parent.checks):
         return "Admin"
@@ -14,7 +91,7 @@ def category(command):
     module = command.callback.__module__.split(".")[-1]
     if module in {"arcade", "economy_games"}:
         return "Games"
-    if module.startswith("economy"):
+    if module.startswith("economy") or module == "leaderboards":
         return "Economy"
     return "Community"
 
@@ -35,8 +112,18 @@ class HelpMenu(discord.ui.View):
             self.add_item(button)
 
     def embed(self, page):
-        description = "\n".join(self.pages.get(page, [])) or "Choose a page below to explore Echo's commands."
-        return discord.Embed(title=f"✦ Echo Conduit · {page or 'Home'}", description=description, color=0xD0D0D0)
+        entries = self.pages.get(page, [])
+        embed = discord.Embed(
+            title=f"{WC} Echo Conduit · {page or 'Home'} {WC}",
+            description=(
+                "Choose a category below. Each entry includes its usage and purpose.\n\n"
+                + " · ".join(usage for usage, _ in entries)
+            ),
+            color=0xD0D0D0,
+        )
+        for usage, detail in entries:
+            embed.add_field(name=usage, value=detail, inline=False)
+        return embed
 
     async def on_timeout(self):
         try:
@@ -49,8 +136,8 @@ class AdminHelp(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @commands.command(name="echo")
-    async def echo_help(self, ctx, page: str = ""):
+    @commands.command(name="echo", aliases=["help"])
+    async def echo_help(self, ctx, *, page: str = ""):
         """Browse Echo's command pages."""
         pages = {}
         for command in sorted(self.bot.walk_commands(), key=lambda c: c.qualified_name):
@@ -64,10 +151,26 @@ class AdminHelp(commands.Cog):
             except commands.CheckFailure:
                 continue
             usage = f"!{command.qualified_name} {command.signature}".rstrip()
-            line = f"`{usage}`"
-            if command.short_doc:
-                line += f" — {command.short_doc}"
-            pages.setdefault(category(command), []).append(line)
+            detail = COMMAND_GUIDE.get(command.qualified_name) or command.help or command.short_doc
+            if not detail:
+                detail = "Run this command to see its response."
+            if command.aliases:
+                aliases = ", ".join(f"`!{alias}`" for alias in command.aliases)
+                detail += f"\nAliases: {aliases}"
+            pages.setdefault(category(command), []).append((f"`{usage}`", detail))
+        if page:
+            requested = self.bot.get_command(page.removeprefix("!"))
+            if requested:
+                usage = f"!{requested.qualified_name} {requested.signature}".rstrip()
+                for entries in pages.values():
+                    for label, detail in entries:
+                        if label == f"`{usage}`":
+                            return await ctx.send(embed=discord.Embed(title=usage, description=detail, color=0xD0D0D0))
+        for title, entries in list(pages.items()):
+            if len(entries) > 15:
+                pages[title] = entries[:15]
+                for start in range(15, len(entries), 15):
+                    pages[f"{title} {start // 15 + 1}"] = entries[start:start+15]
         menu = HelpMenu(ctx, pages)
         page = page.title()
         menu.message = await ctx.send(embed=menu.embed(page if page in pages else ""), view=menu)

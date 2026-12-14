@@ -11,20 +11,13 @@ from discord.ext import commands
 
 import db
 from .economy_utils import CD, DM, FD, HS, MODULE, RB, WB, WC, WS, YS
+from .kindness_prompts import next_prompt
 
-PROMPTS = (
-    "Tell someone one specific thing you appreciated this week.",
-    "Send a friend a song that reminded you of them.",
-    "Thank someone who usually works behind the scenes.",
-    "Leave an encouraging comment on something someone made.",
-    "Offer to take one small chore off someone's plate.",
-    "Check in with someone you haven't heard from lately.",
-)
 LINES = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
 CLUSTERS = ("str", "ing", "art", "est", "ate", "all", "ore", "and")
 SIGILS = ("Crystal", "Star", "Candle", "Butterfly")
 MARKS = (RB, WC)
-COLUMNS = (CD, HS, FD, WB, DM, YS, WS)
+CONNECT_MARKS = ("🟥", "🟨")
 ICONS = {
     "Tic-Tac-Toe": RB, "Connect Four": WC, "Rock Paper Scissors": DM,
     "Kindness": WB, "Ember Vault": FD, "Word Rush": YS, "Word Survival": CD,
@@ -123,17 +116,17 @@ class Match(Panel):
             self.tiles()
             prompt = f"{self.legend()}\n\n**Your turn**\n{self.players[self.turn].mention}, choose an empty square."
         elif self.title == "Connect Four":
-            for col, icon in enumerate(COLUMNS):
-                self.button(None, self.drop, col, col // 4, bool(self.board[col]), emoji=icon)
-            prompt = f"{self.legend()}\n\n{self.grid()}\n**Your turn**\n{self.players[self.turn].mention}, choose a column."
+            for col in range(7):
+                self.button(str(col + 1), self.drop, col, col // 4, bool(self.board[col]))
+            prompt = f"{self.legend(CONNECT_MARKS)}\n\n{self.grid()}\n**Your turn**\n{self.players[self.turn].mention}, choose a column."
         else:
             for choice in ("Rock", "Paper", "Scissors"):
                 self.button(choice, self.choose, choice)
             prompt = f"{result}\n\n**Choose your move**\nBoth picks stay hidden until the reveal. First to two wins.".strip()
         await self.update(i, prompt)
 
-    def legend(self):
-        return "   ·   ".join(f"{mark} {player.mention}" for mark, player in zip(MARKS, self.players))
+    def legend(self, marks=MARKS):
+        return "   ·   ".join(f"{mark} {player.mention}" for mark, player in zip(marks, self.players))
 
     def tiles(self, finished=False):
         for pos, mark in enumerate(self.board):
@@ -168,13 +161,13 @@ class Match(Panel):
 
     def grid(self):
         rows = ["".join(cell or "⬛" for cell in self.board[n:n+7]) for n in range(0, 42, 7)]
-        return "\n".join(["".join(COLUMNS), *rows])
+        return "\n".join(["1️⃣2️⃣3️⃣4️⃣5️⃣6️⃣7️⃣", *rows])
 
     async def drop(self, i, col):
         if i.user != self.players[self.turn] or self.board[col]:
             return await i.response.send_message("Wait for your turn and choose an open column.", ephemeral=True)
         row = next(r for r in range(5, -1, -1) if not self.board[r * 7 + col])
-        mark = MARKS[self.turn]
+        mark = CONNECT_MARKS[self.turn]
         self.board[row * 7 + col] = mark
         for dr, dc in ((1, 0), (0, 1), (1, 1), (1, -1)):
             length = 1
@@ -185,9 +178,9 @@ class Match(Panel):
                     r += dr * direction
                     c += dc * direction
             if length >= 4:
-                return await self.end_match(i, f"{i.user.mention} wins!\n{self.grid()}")
+                return await self.end_match(i, f"**{i.user.mention} wins!**")
         if all(self.board):
-            return await self.end_match(i, f"Draw!\n{self.grid()}")
+            return await self.end_match(i, "The board is full. Draw!")
         self.turn = 1 - self.turn
         await self.render(i)
 
@@ -215,7 +208,7 @@ class Kindness(Panel):
 
     def __init__(self, ctx):
         super().__init__(ctx, timeout=300)
-        self.prompt = random.choice(PROMPTS)
+        self.prompt = next_prompt()
         for action in ("Another idea", "I did it", "Dismiss"):
             self.button(action, self.respond, action)
 
@@ -223,7 +216,7 @@ class Kindness(Panel):
         if i.user != self.ctx.author:
             return await i.response.send_message("Use !wholesome for your own prompt.", ephemeral=True)
         if action == "Another idea":
-            self.prompt = random.choice([p for p in PROMPTS if p != self.prompt])
+            self.prompt = next_prompt(self.prompt)
             return await self.update(i, f"**A little kindness**\n{self.prompt}")
         await self.finish(i, "Kindness prompt closed.")
         if action == "I did it":

@@ -57,10 +57,23 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(tiles[0].emoji, tiles[3].emoji)
         self.assertEqual(rematch.label, "Rematch")
 
+    async def test_connect_four_clears_board_after_a_win(self):
+        red, yellow = (SimpleNamespace(id=n, mention=f"<@{n}>") for n in (1, 2))
+        match = Match(SimpleNamespace(author=red), yellow, "Connect Four")
+        interaction = SimpleNamespace(user=yellow, response=AsyncMock())
+        await match.answer(interaction, True)
+        self.assertEqual([button.label for button in match.children], list("1234567"))
+        self.assertIn("🟥 <@1>   ·   🟨 <@2>", interaction.response.edit_message.await_args.kwargs["embed"].description)
+        for player, column in [(red, 0), (yellow, 1)] * 3 + [(red, 0)]:
+            interaction.user = player
+            await match.drop(interaction, column)
+        self.assertEqual([button.label for button in match.children], ["Rematch"])
+        self.assertEqual(interaction.response.edit_message.await_args.kwargs["embed"].description, "**<@1> wins!**")
+
     async def test_extensions_and_help(self):
-        async with commands.Bot(command_prefix="!", intents=discord.Intents.none()) as bot:
+        async with commands.Bot(command_prefix="!", intents=discord.Intents.none(), help_command=None) as bot:
             for module in ("whispers", "sticky", "economy_xp", "economy_wallet", "economy_games",
-                           "economy_shop", "admin", "admin_help", "arcade"):
+                           "economy_shop", "admin", "admin_help", "arcade", "leaderboards"):
                 await bot.load_extension(f"cogs.{module}")
             for name in ("heist", "ttt", "rps", "words", "wholesome", "echo"):
                 self.assertIsNotNone(bot.get_command(name))
@@ -71,8 +84,10 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
             ctx = SimpleNamespace(author=SimpleNamespace(id=1), guild=SimpleNamespace(owner_id=2),
                                   bot=bot, command=None, send=AsyncMock())
             help_cmd = bot.get_command("echo")
-            await help_cmd.callback(help_cmd.cog, ctx, "Games")
+            await help_cmd.callback(help_cmd.cog, ctx, page="Games")
             sent = ctx.send.await_args.kwargs
             self.assertIn("!ttt", sent["embed"].description)
             self.assertNotIn("Admin", sent["view"].pages)
+            await help_cmd.callback(help_cmd.cog, ctx, page="heist")
+            self.assertIn("right to left", ctx.send.await_args.kwargs["embed"].description)
 

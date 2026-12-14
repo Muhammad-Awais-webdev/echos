@@ -85,6 +85,7 @@ _COGS = [
     "cogs.admin_help",
     "cogs.arcade",
     "cogs.mc_backup",
+    "cogs.leaderboards",
 ]
 
 async def main():
