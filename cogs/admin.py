@@ -4,7 +4,7 @@ import aiosqlite
 from discord.ext import commands
 import db as database
 from enums import Permission, GranteeType
-from .economy_utils import owner_only
+from .economy_utils import UNIVERSAL_OWNER, admin_only, is_admin, owner_only
 
 MODULES = ["whispers", "anchors", "essence"]
 
@@ -70,11 +70,7 @@ class PanelView(discord.ui.View):
 
     def _make_callback(self, module_name):
         async def callback(interaction: discord.Interaction):
-            is_owner = (
-                interaction.user.id in self.bot.BOT_OWNERS
-                or interaction.user.id == interaction.guild.owner_id
-            )
-            if not is_owner:
+            if not await is_admin(self.bot, interaction.user.id):
                 return await interaction.response.send_message(
                     f"{WC} Only the realm's keeper may alter the echoes.", ephemeral=True
                 )
@@ -99,8 +95,40 @@ class Admin(commands.Cog):
 
     # ── Module panel ──────────────────────────────────────────────────────────
 
-    @commands.command(name="conduit")
+    @commands.command()
     @owner_only()
+    async def addadmin(self, ctx, user: discord.User):
+        """Grant global Echo admin access."""
+        if user.bot or user.id == UNIVERSAL_OWNER:
+            return await ctx.send("Choose another human account.")
+        await self.bot.db.execute(
+            "INSERT INTO bot_admins VALUES (?,1) ON CONFLICT(user_id) DO UPDATE SET active=1",
+            (user.id,),
+        )
+        await self.bot.db.commit()
+        await ctx.send(f"{user} has Echo admin access.")
+
+    @commands.command()
+    @owner_only()
+    async def removeadmin(self, ctx, user: discord.Object):
+        """Revoke global Echo admin access by mention or ID."""
+        if user.id == UNIVERSAL_OWNER:
+            return await ctx.send("That account is the universal owner.")
+        await self.bot.db.execute("UPDATE bot_admins SET active=0 WHERE user_id=?", (user.id,))
+        await self.bot.db.commit()
+        await ctx.send(f"Account {user.id} has no delegated admin access.")
+
+    @commands.command()
+    @owner_only()
+    async def admins(self, ctx):
+        """List Echo admins."""
+        rows = await self.bot.db.execute_fetchall("SELECT user_id FROM bot_admins WHERE active ORDER BY user_id")
+        for start in range(0, max(1, len(rows)), 50):
+            names = " ".join(f"<@{row[0]}>" for row in rows[start:start + 50])
+            await ctx.send(f"Echo admins: {names or 'none'}", allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(name="conduit")
+    @admin_only()
     async def conduit(self, ctx):
         modules_data = await database.get_all_modules(self.bot.db, ctx.guild.id)
         view  = PanelView(self.bot, ctx.guild.id, modules_data)
@@ -111,7 +139,7 @@ class Admin(commands.Cog):
     # ── Access / permissions ──────────────────────────────────────────────────
 
     @commands.command(name="attuned")
-    @owner_only()
+    @admin_only()
     async def attuned(self, ctx):
         grants = await database.get_permission_grants(self.bot.db, ctx.guild.id, Permission.USE_BOT)
         embed  = discord.Embed(
@@ -133,7 +161,7 @@ class Admin(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="bindsoul")
-    @owner_only()
+    @admin_only()
     async def bindsoul(self, ctx, member: discord.Member):
         grants = await database.get_permission_grants(self.bot.db, ctx.guild.id, Permission.USE_BOT)
         if member.id in grants["users"]:
@@ -143,7 +171,7 @@ class Admin(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="bindrole")
-    @owner_only()
+    @admin_only()
     async def bindrole(self, ctx, role: discord.Role):
         grants = await database.get_permission_grants(self.bot.db, ctx.guild.id, Permission.USE_BOT)
         if role.id in grants["roles"]:
@@ -153,7 +181,7 @@ class Admin(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="unbindsoul")
-    @owner_only()
+    @admin_only()
     async def unbindsoul(self, ctx, member: discord.Member):
         revoked = await database.revoke_permission(self.bot.db, ctx.guild.id, Permission.USE_BOT, GranteeType.USER, member.id)
         if not revoked:
@@ -162,7 +190,7 @@ class Admin(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="unbindrole")
-    @owner_only()
+    @admin_only()
     async def unbindrole(self, ctx, role: discord.Role):
         revoked = await database.revoke_permission(self.bot.db, ctx.guild.id, Permission.USE_BOT, GranteeType.ROLE, role.id)
         if not revoked:
@@ -248,6 +276,7 @@ class Admin(commands.Cog):
         async with aiosqlite.connect(restore_path) as src:
             await src.backup(self.bot.db)
         os.remove(restore_path)
+        await self.bot.db.executescript(database._SCHEMA)
 
         await ctx.send(f"{WC} Database restored successfully. {WB}", delete_after=10)
         await ctx.message.delete(delay=1)
@@ -255,14 +284,14 @@ class Admin(commands.Cog):
     # ── Channel whitelist ─────────────────────────────────────────────────────
 
     @commands.command(name="allowchannel")
-    @owner_only()
+    @admin_only()
     async def allowchannel(self, ctx, channel: discord.TextChannel):
         await database.add_allowed_channel(self.bot.db, ctx.guild.id, channel.id)
         await ctx.send(f"{WC} {channel.mention} added to allowed channels. {WB}", delete_after=8)
         await ctx.message.delete(delay=1)
 
     @commands.command(name="denychannel")
-    @owner_only()
+    @admin_only()
     async def denychannel(self, ctx, channel: discord.TextChannel):
         removed = await database.remove_allowed_channel(self.bot.db, ctx.guild.id, channel.id)
         if not removed:
@@ -271,7 +300,7 @@ class Admin(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="channels")
-    @owner_only()
+    @admin_only()
     async def channels(self, ctx):
         allowed = await database.get_allowed_channels(self.bot.db, ctx.guild.id)
         embed = discord.Embed(
@@ -291,7 +320,7 @@ class Admin(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="clearchannels")
-    @owner_only()
+    @admin_only()
     async def clearchannels(self, ctx):
         await database.clear_allowed_channels(self.bot.db, ctx.guild.id)
         await ctx.send(f"{WC} Channel restrictions cleared. All channels now allowed.", delete_after=8)

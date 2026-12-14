@@ -21,6 +21,7 @@ PROMPTS = (
     "Check in with someone you haven't heard from lately.",
 )
 LINES = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
+CLUSTERS = ("str", "ing", "art", "est", "ate", "all", "ore", "and")
 SIGILS = ("Moon", "Star", "Sun", "Leaf")
 
 
@@ -83,7 +84,7 @@ class Match(Panel):
             return await i.response.send_message("Only the invited player can answer.", ephemeral=True)
         if not accept:
             return await self.finish(i, "Challenge declined.")
-        self.board = [""] * 9
+        self.board = [""] * (42 if self.game == "Connect Four" else 9)
         self.turn = 0
         self.scores = Counter()
         self.choices = {}
@@ -95,6 +96,10 @@ class Match(Panel):
             for pos, mark in enumerate(self.board):
                 self.button(mark or str(pos + 1), self.move, pos, pos // 3, bool(mark))
             prompt = f"{self.players[self.turn].mention}, choose a square."
+        elif self.game == "Connect Four":
+            for col in range(7):
+                self.button(str(col + 1), self.drop, col, col // 4, bool(self.board[col]))
+            prompt = f"{self.grid()}\n{self.players[self.turn].mention}, choose a column."
         else:
             for choice in ("Rock", "Paper", "Scissors"):
                 self.button(choice, self.choose, choice)
@@ -123,6 +128,30 @@ class Match(Panel):
             return await self.end_match(i, f"{i.user.mention} wins!\n{board_text}")
         if all(self.board):
             return await self.end_match(i, f"Draw!\n{board_text}")
+        self.turn = 1 - self.turn
+        await self.render(i)
+
+    def grid(self):
+        return "\n".join("".join(cell or "⚪" for cell in self.board[n:n+7]) for n in range(0, 42, 7))
+
+    async def drop(self, i, col):
+        if i.user != self.players[self.turn] or self.board[col]:
+            return await i.response.send_message("Wait for your turn and choose an open column.", ephemeral=True)
+        row = next(r for r in range(5, -1, -1) if not self.board[r * 7 + col])
+        mark = ("🔴", "🟡")[self.turn]
+        self.board[row * 7 + col] = mark
+        for dr, dc in ((1, 0), (0, 1), (1, 1), (1, -1)):
+            length = 1
+            for direction in (-1, 1):
+                r, c = row + dr * direction, col + dc * direction
+                while 0 <= r < 6 and 0 <= c < 7 and self.board[r * 7 + c] == mark:
+                    length += 1
+                    r += dr * direction
+                    c += dc * direction
+            if length >= 4:
+                return await self.end_match(i, f"{i.user.mention} wins!\n{self.grid()}")
+        if all(self.board):
+            return await self.end_match(i, f"Draw!\n{self.grid()}")
         self.turn = 1 - self.turn
         await self.render(i)
 
@@ -256,16 +285,84 @@ class Vault(Panel):
         await self.finish(i, f"Vault cleared! {amount} Embers each for {names}." if paid else "Vault cleared! Everyone is on reward cooldown.")
 
 
+class WordEntry(discord.ui.Modal, title="Longest Word"):
+    word = discord.ui.TextInput(label="Your word", max_length=64)
+
+    def __init__(self, round_view):
+        super().__init__(timeout=25)
+        self.round_view = round_view
+
+    async def on_submit(self, i):
+        game = self.round_view
+        word = self.word.value.strip().lower()
+        if not await allowed(game.ctx, i.user):
+            return await i.response.send_message("Access required.", ephemeral=True)
+        if game.is_finished() or asyncio.get_running_loop().time() >= game.deadline:
+            message = "This round has closed."
+        elif game.cluster not in word or word not in game.dictionary:
+            message = "Try a dictionary word containing the displayed letters."
+        else:
+            previous = game.answers.get(i.user.id, "")
+            game.answers[i.user.id] = max((previous, word), key=len)
+            message = "Your longest entry is saved."
+        await i.response.send_message(message, ephemeral=True)
+
+
+class LongestRound(Panel):
+    def __init__(self, ctx, dictionary):
+        super().__init__(ctx, timeout=None)
+        self.cluster = random.choice(CLUSTERS)
+        self.dictionary = dictionary
+        self.answers = {}
+        self.deadline = asyncio.get_running_loop().time() + 20
+        self.button("Submit word", self.submit)
+
+    async def submit(self, i, _):
+        await i.response.send_modal(WordEntry(self))
+
+    async def play(self):
+        await self.send(f"Longest Word · Find the longest word containing **{self.cluster.upper()}**. Submit privately within 20s.")
+        try:
+            await asyncio.sleep(max(0, self.deadline - asyncio.get_running_loop().time()))
+        finally:
+            self.stop()
+        best = max(map(len, self.answers.values()), default=0)
+        winners = [f"<@{uid}> — {word}" for uid, word in self.answers.items() if len(word) == best]
+        await self.message.edit(content="Longest Word closed.", view=None)
+        for n in range(0, max(len(winners), 1), 15):
+            await self.ctx.send("\n".join(winners[n:n+15]) or "No qualifying entries.")
+
+
+class SurvivalLobby(Panel):
+    def __init__(self, ctx):
+        super().__init__(ctx, timeout=None)
+        self.players = [ctx.author.id]
+        self.button("Join", self.join)
+
+    async def join(self, i, _):
+        if i.user.id not in self.players and len(self.players) < 8:
+            self.players.append(i.user.id)
+        await i.response.edit_message(content=self.roster(), view=self)
+
+    def roster(self):
+        return "Word Survival · Join within 20s (2–8 players).\n" + " ".join(f"<@{u}>" for u in self.players)
+
+
 class Arcade(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.words = set(Path(__file__).with_name("lexicon").joinpath("words.txt").read_text().split())
-        self.rush_channels = set()
+        self.dictionary = set(Path(__file__).with_name("lexicon").joinpath("words.txt").read_text().split())
+        self.word_channels = set()
 
     async def challenge(self, ctx, opponent, game):
         if opponent == ctx.author or not await allowed(ctx, opponent):
             return await ctx.send("Choose another player with access to Echo.")
         await Match(ctx, opponent, game).send(f"{opponent.mention}, play {game} with {ctx.author.mention}?")
+
+    @commands.command(aliases=["c4"])
+    async def connect4(self, ctx, opponent: discord.Member):
+        """Connect four discs in a row."""
+        await self.challenge(ctx, opponent, "Connect Four")
 
     @commands.command(aliases=["tictactoe"])
     async def ttt(self, ctx, opponent: discord.Member):
@@ -298,24 +395,64 @@ class Arcade(commands.Cog):
             return await ctx.send(f"The vault reopens in {int(error.retry_after)+1}s.")
         raise error
 
-    @commands.command(usage="rush")
+    async def survival(self, ctx):
+        lobby = SurvivalLobby(ctx)
+        await lobby.send(lobby.roster())
+        try:
+            await asyncio.sleep(20)
+        finally:
+            lobby.stop()
+        players = lobby.players.copy()
+        if len(players) < 2:
+            return await lobby.message.edit(content="Word Survival needs two players.", view=None)
+        await lobby.message.edit(content="Word Survival started. Each player has two lives.", view=None)
+        lives = dict.fromkeys(players, 2)
+        used = set()
+        while len(players) > 1:
+            user = players.pop(0)
+            cluster = random.choice(CLUSTERS)
+            await ctx.send(f"<@{user}>, give a fresh word containing **{cluster.upper()}** in 15s.")
+            def valid(m):
+                word = m.content.strip().lower()
+                return (m.channel == ctx.channel and m.author.id == user and cluster in word
+                        and word in self.dictionary and word not in used)
+            try:
+                async with asyncio.timeout(15):
+                    while True:
+                        message = await self.bot.wait_for("message", check=valid)
+                        if await allowed(ctx, message.author):
+                            used.add(message.content.strip().lower())
+                            break
+            except TimeoutError:
+                lives[user] -= 1
+                await ctx.send(f"<@{user}> has {lives[user]} lives left.")
+            if lives[user]:
+                players.append(user)
+        await ctx.send(f"<@{players[0]}> wins Word Survival!")
+
+    @commands.command(usage="rush|longest|survival")
     async def words(self, ctx, mode="rush"):
         """Race to find words containing the given letters."""
-        if mode.lower() != "rush":
-            return await ctx.send("Use !words rush to play.")
+        mode = mode.lower()
+        if mode not in {"rush", "longest", "survival"}:
+            return await ctx.send("Choose !words rush, !words longest, or !words survival.")
         channel = ctx.channel.id
-        if channel in self.rush_channels:
-            return await ctx.send("Word Rush is already running here.")
-        self.rush_channels.add(channel)
+        if channel in self.word_channels:
+            return await ctx.send("A word game is already running here.")
+        self.word_channels.add(channel)
         scores = Counter()
         used = set()
         try:
+            if mode == "longest":
+                return await LongestRound(ctx, self.dictionary).play()
+            if mode == "survival":
+                return await self.survival(ctx)
             while True:
-                cluster = random.choice(("str", "ing", "art", "est", "ate", "all", "ore", "and"))
+                cluster = random.choice(CLUSTERS)
                 await ctx.send(f"Word Rush · Reply with a fresh word containing **{cluster.upper()}**. First to three wins. 30s!")
                 def valid(m):
                     word = m.content.strip().lower()
-                    return m.channel.id == channel and not m.author.bot and cluster in word and word in self.words and word not in used
+                    return m.channel.id == channel and not m.author.bot and cluster in word and word in self.dictionary and word not in used
                 async with asyncio.timeout(30):
                     while True:
                         msg = await self.bot.wait_for("message", check=valid)
@@ -329,7 +466,7 @@ class Arcade(commands.Cog):
         except TimeoutError:
             await ctx.send("Time is up. Word Rush closed.")
         finally:
-            self.rush_channels.discard(channel)
+            self.word_channels.discard(channel)
 
 
 async def setup(bot):

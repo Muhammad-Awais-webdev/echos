@@ -29,6 +29,14 @@ _SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS bot_admins (
+    user_id INTEGER PRIMARY KEY,
+    active INTEGER NOT NULL DEFAULT 1
+);
+INSERT OR IGNORE INTO bot_admins(user_id) VALUES
+    (615675092810334249), (952049826089037894),
+    (680811905815674931), (324442386816172035);
+
 -- Core user stats: permanent progression + current balances + active boost.
 -- Cooldowns live in their own table so new actions never need a schema change.
 CREATE TABLE IF NOT EXISTS economy_users (

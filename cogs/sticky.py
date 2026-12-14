@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 import asyncio
-from .economy_utils import owner_only, WC, HS, CD
+from .economy_utils import admin_only, WC, HS, CD
 import db as database
 
 MODULE = "sticky"
@@ -62,7 +62,7 @@ class Anchors(commands.Cog):
                 pass
 
     @commands.command(name="anchor")
-    @owner_only()
+    @admin_only()
     async def anchor(self, ctx, *, content: str):
         is_module_enabled = await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE)
         if not is_module_enabled:
@@ -78,7 +78,7 @@ class Anchors(commands.Cog):
         await ctx.send(f"{WC} The echo is now anchored. {CD}", delete_after=5)
 
     @commands.command(name="anchorremove")
-    @owner_only()
+    @admin_only()
     async def anchor_remove(self, ctx):
         data = self._load(ctx.guild.id)
         cid = str(ctx.channel.id)
@@ -99,7 +99,7 @@ class Anchors(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="anchorview")
-    @owner_only()
+    @admin_only()
     async def anchor_view(self, ctx):
         data = self._load(ctx.guild.id)
         cid = str(ctx.channel.id)

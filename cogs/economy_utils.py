@@ -145,11 +145,22 @@ def card_str(val: int) -> str:
 
 # ── Decorator ─────────────────────────────────────────────────────────────────
 
-def owner_only():
+UNIVERSAL_OWNER = 713421146896203859
+
+
+async def is_admin(bot, user_id):
+    if user_id == UNIVERSAL_OWNER:
+        return True
+    async with bot.db.execute("SELECT active FROM bot_admins WHERE user_id=?", (user_id,)) as cur:
+        row = await cur.fetchone()
+        return bool(row and row[0])
+
+
+def admin_only():
     async def predicate(ctx):
-        if ctx.author.id in ctx.bot.BOT_OWNERS:
-            return True
-        if ctx.guild and ctx.author.id == ctx.guild.owner_id:
-            return True
-        raise commands.CheckFailure("owner_only")
+        return await is_admin(ctx.bot, ctx.author.id)
     return commands.check(predicate)
+
+
+def owner_only():
+    return commands.check(lambda ctx: ctx.author.id == UNIVERSAL_OWNER)

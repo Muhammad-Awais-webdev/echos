@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 
-from .economy_utils import owner_only
+from .economy_utils import admin_only
 
 
 def category(command):
@@ -73,7 +73,7 @@ class AdminHelp(commands.Cog):
         menu.message = await ctx.send(embed=menu.embed(page if page in pages else ""), view=menu)
 
     @commands.command(name="attune")
-    @owner_only()
+    @admin_only()
     async def attune(self, ctx):
         await ctx.invoke(self.echo_help)
 

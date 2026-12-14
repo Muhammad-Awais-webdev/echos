@@ -58,8 +58,10 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
                 await bot.load_extension(f"cogs.{module}")
             for name in ("heist", "ttt", "rps", "words", "wholesome", "echo"):
                 self.assertIsNotNone(bot.get_command(name))
-            self.assertIn("string", bot.get_cog("Arcade").words)
-            bot.BOT_OWNERS = set()
+            self.assertIn("string", bot.get_cog("Arcade").dictionary)
+            bot.db = await aiosqlite.connect(":memory:")
+            self.addAsyncCleanup(bot.db.close)
+            await bot.db.executescript(db._SCHEMA)
             ctx = SimpleNamespace(author=SimpleNamespace(id=1), guild=SimpleNamespace(owner_id=2),
                                   bot=bot, command=None, send=AsyncMock())
             help_cmd = bot.get_command("echo")

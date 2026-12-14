@@ -11,7 +11,7 @@ from .economy_utils import (
     ROB_STEAL_MAX, ROB_FAIL_PENALTY,
     FD, RB, WB, WC, HS, CD, YS, WS,
     phase_label, xp_for_level, level_from_xp, progress_bar,
-    WORK_LINES, owner_only, EconomyData, parse_amount
+    WORK_LINES, admin_only, EconomyData, parse_amount
 )
 PROTECTED_USERS = {
         713421146896203859,
@@ -390,7 +390,7 @@ class Essence(commands.Cog, EconomyData):
         await ctx.send(embed=embed)
 
     @commands.command(name="resetrobcd", aliases=["rr", "rrcd"])
-    @owner_only()
+    @admin_only()
     async def reset_rob_cd(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         user = self._get_user(ctx.guild.id, member.id)
@@ -399,7 +399,7 @@ class Essence(commands.Cog, EconomyData):
         await ctx.send(f"{FD} Cooldown reset for **{member.display_name}**.")
 
     @commands.command(name="giveembers", aliases=["gae", "ge"])
-    @owner_only()
+    @admin_only()
     async def give_embers(self, ctx, member: discord.Member, amount: str):
         amt, err = parse_amount(amount)
         if err:
@@ -410,7 +410,7 @@ class Essence(commands.Cog, EconomyData):
         await ctx.send(f"{FD} Granted **{amt:,} Embers** to **{member.display_name}**.")
 
     @commands.command(name="setphase")
-    @owner_only()
+    @admin_only()
     async def set_phase(self, ctx, member: discord.Member, level: int):
         if level < 0:
             return await ctx.send("✦ Phase must be 0 or higher.")
@@ -420,7 +420,7 @@ class Essence(commands.Cog, EconomyData):
         await ctx.send(f"{WC} Set **{member.display_name}** to **{phase_label(level)}**.")
 
     @commands.command(name="xprole")
-    @owner_only()
+    @admin_only()
     async def xp_role(self, ctx, action: str, role: Optional[discord.Role] = None):
         roles  = self._load_xp_roles(ctx.guild.id)
         action = action.lower()
@@ -448,7 +448,7 @@ class Essence(commands.Cog, EconomyData):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="xproles")
-    @owner_only()
+    @admin_only()
     async def xp_roles_list(self, ctx):
         roles = self._load_xp_roles(ctx.guild.id)
         embed = discord.Embed(
