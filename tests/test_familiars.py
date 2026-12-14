@@ -12,7 +12,7 @@ import aiosqlite
 
 import db
 from cogs import familiars as shop
-from cogs.economy_shop import ART, ReliquaryShop, detail, send_card
+from cogs.economy_shop import ART, Catalogue, ReliquaryShop, catalogue_pages, detail, send_card
 from enums import Cooldown
 
 
@@ -27,7 +27,7 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         await self.conn.executescript(db._SCHEMA)
         self.owner = (1, 7)
         self.user = await db.get_user(self.conn, *self.owner)
-        self.user["balance"] = 100000
+        self.user["balance"] = 1_000_000
         await db.save_user(self.conn, self.user)
 
     async def test_purchase_hatch_equip_and_claim(self):
@@ -42,7 +42,8 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         await shop.purchase(self.owner, "dawn")
         await shop.purchase(self.owner, "dawn")
         amount, balance, effects = await shop.claim(self.owner, Cooldown.DAILY, 10000)
-        self.assertEqual((amount, balance), (23000, 87000))
+        self.assertEqual(amount, 23_000)
+        self.assertEqual(balance, 1_000_000 - shop.SHOP["moss"].price - 2 * shop.SHOP["dawn"].price + amount)
         self.assertIn("Ember Fox", effects)
         with self.assertRaises(ValueError):
             await shop.claim(self.owner, Cooldown.DAILY, 10000)
@@ -57,7 +58,7 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         await shop.purchase(self.owner, "brooch")
         for game in ("coinflip", "slots"):
             with self.assertRaises(ValueError):
-                await shop.play(self.owner, game, "200000")
+                await shop.play(self.owner, game, "2000000")
             with patch.object(shop, "roll", side_effect=[("lose", -1), ("win", 1)]), patch.object(shop.random, "randrange", return_value=0):
                 bet, face, delta, balance, multiplier, chance, rerolled = await shop.play(self.owner, game, "500")
             self.assertEqual((bet, face, delta, chance, rerolled), (500, "win", 500, 25, True))
@@ -106,3 +107,36 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("internal error detail", logs.output[0])
         self.assertIn("42", ctx.send.await_args.args[0])
         self.assertNotIn("internal error detail", ctx.send.await_args.args[0])
+
+    async def test_catalogue_swaps_rows_and_art_on_next_and_previous(self):
+        pages = catalogue_pages(SimpleNamespace(), [])
+        catalogue = Catalogue(7, pages)
+        send = AsyncMock()
+        await catalogue.deliver(send)
+        container = catalogue.children[0]
+        self.assertEqual([section.accessory.media.url for section in container.children
+                          if isinstance(section, discord.ui.Section)],
+                         ["attachment://brooch.jpg", "attachment://dawn.jpg", "attachment://glass.jpg"])
+        previous, next_page = container.children[-1].children
+        self.assertTrue(previous.disabled)
+        self.assertFalse(next_page.disabled)
+        interaction = SimpleNamespace(user=SimpleNamespace(id=7), response=AsyncMock())
+        await next_page.callback(interaction)
+        self.assertEqual(catalogue.page, 1)
+        files = interaction.response.edit_message.await_args.kwargs["attachments"]
+        self.assertEqual([file.filename for file in files], ["moss.jpg", "astral.jpg"])
+        previous, next_page = catalogue.children[0].children[-1].children
+        self.assertFalse(previous.disabled)
+        self.assertTrue(next_page.disabled)
+        await previous.callback(interaction)
+        self.assertEqual(catalogue.page, 0)
+
+    async def test_catalogue_preserves_item_rows_when_upload_is_forbidden(self):
+        response = SimpleNamespace(status=403, reason="Forbidden")
+        denied = discord.Forbidden(response, {"code": 50013, "message": "Missing Permissions"})
+        send = AsyncMock(side_effect=[denied, None])
+        catalogue = Catalogue(7, catalogue_pages(SimpleNamespace(), []))
+        await catalogue.deliver(send)
+        self.assertEqual(send.await_args.kwargs["files"], [])
+        self.assertTrue(any(isinstance(item, discord.ui.TextDisplay) and "!bind brooch" in item.content
+                            for item in catalogue.children[0].children))

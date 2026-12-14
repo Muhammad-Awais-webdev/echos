@@ -1,5 +1,6 @@
 import discord
 from discord.ext import commands
+import asyncio
 from collections import Counter
 from typing import Optional
 import time
@@ -74,24 +75,114 @@ def shop_error(reference):
     return f"{WC} Echo couldn’t complete that shop request. Reference: `{reference}`."
 
 
-class Catalogue(discord.ui.View):
-    def __init__(self, owner):
+def catalogue_pages(guild, relics):
+    def stock_row(key):
+        item = familiars.SHOP[key]
+        return (
+            item.name,
+            f"{item.effect}\n{FD} **{item.price:,} Embers** · {item.rarity} · `!bind {key}`",
+            key,
+        )
+
+    pages = [
+        ("Power-ups", [stock_row(key) for key in familiars.SHOP if key not in familiars.EGGS]),
+        ("Familiar eggs", [stock_row(key) for key in familiars.EGGS]),
+    ]
+    server_rows = []
+    for item in relics:
+        effect = "Collectible relic."
+        if item["type"] == ItemType.ROLE:
+            role = guild.get_role(item["role_id"] or 0)
+            effect = f"Grants {role.mention}." if role else "The granted role is unavailable."
+        elif item["type"] == ItemType.BOOST:
+            effect = f"Multiplies XP by {BOOST_MULTIPLIER} for {item['boost_hours']} hours."
+        server_rows.append((
+            discord.utils.escape_markdown(item["name"][:200]),
+            f"{effect}\n{FD} **{item['price']:,} Embers** · `!bind {item['id']}`",
+            None,
+        ))
+    pages.extend(("Server relics", server_rows[start:start + 3]) for start in range(0, len(server_rows), 3))
+    return pages
+
+
+class Catalogue(discord.ui.LayoutView):
+    def __init__(self, owner, pages):
         super().__init__(timeout=180)
         self.owner = owner
-        entries = {**familiars.SHOP, **familiars.PETS}
-        menu = discord.ui.Select(placeholder="Inspect a charm, egg, or familiar", options=[
-            discord.SelectOption(label=item.name, value=key, description=item.rarity)
-            for key, item in entries.items()
-        ])
+        self.pages = pages
+        self.page = 0
+        self.with_art = True
+        self.lock = asyncio.Lock()
 
-        async def inspect(interaction):
-            if interaction.user.id != self.owner:
-                return await interaction.response.send_message("Open your own catalogue with `!shop`.", ephemeral=True)
-            key = menu.values[0]
-            await send_card(interaction.response.send_message, detail(key), art=key, ephemeral=True)
+    def render(self):
+        self.clear_items()
+        heading, rows = self.pages[self.page]
+        container = discord.ui.Container(
+            discord.ui.TextDisplay(f"## {RB} The Reliquary {WB}\n**{heading}**"),
+            accent_color=0xB83E58,
+        )
+        files = []
+        for name, info, art in rows:
+            container.add_item(discord.ui.Separator())
+            text = discord.ui.TextDisplay(f"### {name}\n{info}")
+            file = None
+            if self.with_art and art:
+                try:
+                    file = discord.File(ART / f"{art}.jpg")
+                except OSError:
+                    logger.warning("Reliquary artwork is unavailable for %s", art)
+            if file:
+                files.append(file)
+                thumbnail = discord.ui.Thumbnail(f"attachment://{file.filename}", description=name)
+                container.add_item(discord.ui.Section(text, accessory=thumbnail))
+            else:
+                container.add_item(text)
 
-        menu.callback = inspect
-        self.add_item(menu)
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            f"-# Page {self.page + 1}/{len(self.pages)} · Use !shop <key> for details or hatch odds."
+        ))
+        controls = discord.ui.ActionRow()
+        for label, emoji, step in (("Previous", "◀️", -1), ("Next", "▶️", 1)):
+            button = discord.ui.Button(
+                label=label, emoji=emoji, style=discord.ButtonStyle.secondary,
+                disabled=not 0 <= self.page + step < len(self.pages),
+            )
+
+            async def navigate(interaction, offset=step):
+                if interaction.user.id != self.owner:
+                    return await interaction.response.send_message("Open your own catalogue with `!shop`.", ephemeral=True)
+                async with self.lock:
+                    target = self.page + offset
+                    if not 0 <= target < len(self.pages):
+                        return await interaction.response.defer()
+                    previous = self.page
+                    self.page = target
+                    try:
+                        await self.deliver(interaction.response.edit_message, "attachments")
+                    except Exception:
+                        self.page = previous
+                        raise
+
+            button.callback = navigate
+            controls.add_item(button)
+        container.add_item(controls)
+        self.add_item(container)
+        return files
+
+    async def deliver(self, send, file_arg="files"):
+        files = self.render()
+        try:
+            return await send(view=self, **{file_arg: files})
+        except discord.Forbidden as error:
+            if not files or error.code != 50013:
+                raise
+        finally:
+            for file in files:
+                file.close()
+        self.with_art = False
+        self.render()
+        return await send(view=self, **{file_arg: []})
 
     async def on_error(self, interaction, error, item):
         logger.error("Reliquary menu failed ref=%s", interaction.id, exc_info=error)
@@ -117,36 +208,9 @@ class ReliquaryShop(commands.Cog):
             if key in familiars.SHOP or key in familiars.PETS:
                 return await send_card(ctx.send, detail(key), art=key)
             return await ctx.send(f"{WC} Browse `!shop` for the item keys.")
-        embed = discord.Embed(title=f"{RB} The Reliquary {WB}", color=0xD0D0D0,
-                              description="Choose an item below to see its artwork, effects and hatch odds.")
-        for heading, keys in (("Power-ups", ("brooch", "dawn", "glass")), ("Familiar eggs", familiars.EGGS)):
-            lines = [f"**{familiars.SHOP[k].name}** · {familiars.SHOP[k].price:,} Embers · `!bind {k}`" for k in keys]
-            embed.add_field(name=f"{YS} {heading}", value="\n".join(lines), inline=False)
-        embed.set_footer(text="!reliquary shows your eggs and charges · !pets opens your collection")
-        await send_card(ctx.send, embed, art="collection", full_image=True, view=Catalogue(ctx.author.id))
-        items = await database.get_shop_items(self.bot.db, ctx.guild.id)
-        if not items:
-            return
-        embed = discord.Embed(
-            title=f"{RB} Server Relics {WB}",
-            color=discord.Color.from_rgb(208, 208, 208),
-        )
-        type_icons = {ItemType.ITEM: WC, ItemType.ROLE: WB, ItemType.BOOST: YS}
-        for item in items:
-            icon = type_icons.get(item["type"], WC)
-            sub  = ""
-            if item["type"] == ItemType.ROLE:
-                role = ctx.guild.get_role(item["role_id"] or 0)
-                sub  = f"\nGrants: {role.mention if role else '`Unknown Role`'}"
-            elif item["type"] == ItemType.BOOST:
-                sub = f"\nEffect: **{BOOST_MULTIPLIER}× XP** for **{item['boost_hours']}h**"
-            embed.add_field(
-                name=f"{icon} {item['name']}",
-                value=f"Cost: {FD} **{item['price']:,} Embers**\n`ID: {item['id']}`{sub}",
-                inline=False,
-            )
-        embed.set_footer(text="Use !bind <id> to bind a relic. The echo awaits your choice.")
-        await send_card(ctx.send, embed)
+        relics = await database.get_shop_items(self.bot.db, ctx.guild.id)
+        catalogue = Catalogue(ctx.author.id, catalogue_pages(ctx.guild, relics))
+        await catalogue.deliver(ctx.send)
 
     @relics.error
     async def relics_error(self, ctx, error):
