@@ -6,8 +6,9 @@ from typing import Optional
 
 import db as database
 from enums import Cooldown
+from . import familiars
 from .economy_utils import (
-    MODULE, DAILY_MIN, DAILY_MAX, WORK_MIN, WORK_MAX, WORK_COOLDOWN,
+    MODULE, DAILY_MIN, DAILY_MAX, WORK_MIN, WORK_MAX,
     ROB_COOLDOWN, ROB_SUCCESS_CHANCE, ROB_STEAL_MIN, ROB_STEAL_MAX, ROB_FAIL_PENALTY,
     FD, RB, WB, WC, HS, CD, YS, WS,
     phase_label, xp_for_level, level_from_xp,
@@ -24,7 +25,9 @@ class EssenceWallet(commands.Cog):
     # ── Leaderboard ───────────────────────────────────────────────────────────
 
     @commands.command(name="richest")
-    async def richest(self, ctx):
+    async def richest(self, ctx, scope: str = ""):
+        if scope.lower() == "global":
+            return await self.bot.get_cog("GlobalLeaderboards").send_board(ctx, "embers")
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return
         all_u   = await database.get_all_users(self.bot.db, ctx.guild.id)
@@ -50,22 +53,18 @@ class EssenceWallet(commands.Cog):
     async def gather(self, ctx):
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return
-        user      = await database.get_user(self.bot.db, ctx.guild.id, ctx.author.id)
-        now       = time.time()
-        last_used = await database.get_cooldown(self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.DAILY)
-        if now - last_used < 86400:
-            rem  = 86400 - (now - last_used)
-            h, m = int(rem // 3600), int((rem % 3600) // 60)
-            return await ctx.send(f"{WC} The echo is still gathering. Return in **{h}h {m}m**.")
-        amount          = random.randint(DAILY_MIN, DAILY_MAX)
-        user["balance"] = user.get("balance", 0) + amount
-        await database.save_user(self.bot.db, user)
-        await database.set_cooldown(self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.DAILY, now)
+        try:
+            amount, balance, effects = await familiars.claim(
+                (ctx.guild.id, ctx.author.id), Cooldown.DAILY, random.randint(DAILY_MIN, DAILY_MAX)
+            )
+        except ValueError as error:
+            return await ctx.send(f"{WC} {error}")
+        bonus_line = f"\n{YS} {effects}" if effects else ""
         embed = discord.Embed(
             title=f"{FD} Embers Answered {FD}",
             description=(
-                f"{YS} **{amount} Embers** gathered {YS}\n\n"
-                f"Wallet: **{user['balance']:,}**\n\n"
+                f"{YS} **{amount:,} Embers** gathered {YS}{bonus_line}\n\n"
+                f"Wallet: **{balance:,}**\n\n"
                 "Return tomorrow for more."
             ),
             color=discord.Color.from_rgb(208, 208, 208),
@@ -77,21 +76,17 @@ class EssenceWallet(commands.Cog):
     async def invoke_work(self, ctx):
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return
-        user      = await database.get_user(self.bot.db, ctx.guild.id, ctx.author.id)
-        now       = time.time()
-        last_used = await database.get_cooldown(self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.WORK)
-        if now - last_used < WORK_COOLDOWN:
-            rem = WORK_COOLDOWN - (now - last_used)
-            m   = int(rem // 60)
-            return await ctx.send(f"{WC} The echo is weary. Invoke again in **{m}m**.")
-        amount          = random.randint(WORK_MIN, WORK_MAX)
-        user["balance"] = user.get("balance", 0) + amount
-        await database.save_user(self.bot.db, user)
-        await database.set_cooldown(self.bot.db, ctx.guild.id, ctx.author.id, Cooldown.WORK, now)
+        try:
+            amount, balance, effects = await familiars.claim(
+                (ctx.guild.id, ctx.author.id), Cooldown.WORK, random.randint(WORK_MIN, WORK_MAX)
+            )
+        except ValueError as error:
+            return await ctx.send(f"{WC} {error}")
+        bonus_line = f"\n{YS} {effects}" if effects else ""
         line, footer = random.choice(WORK_LINES)
         embed = discord.Embed(
             title=f"{WS} The Echo Answered {WS}",
-            description=line.format(n=amount) + f"\n\nWallet: **{user['balance']:,}**",
+            description=line.format(n=amount) + bonus_line + f"\n\nWallet: **{balance:,}**",
             color=discord.Color.from_rgb(208, 208, 208),
         )
         embed.set_footer(text=footer)

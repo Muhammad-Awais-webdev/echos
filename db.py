@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS economy_users (
     PRIMARY KEY (guild_id, user_id)
 );
 
+-- Built-in reliquary stock, remaining charm charges and hatched familiars.
+CREATE TABLE IF NOT EXISTS familiar_inventory (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity >= 0),
+    equipped INTEGER NOT NULL DEFAULT 0 CHECK(equipped IN (0, 1)),
+    PRIMARY KEY (guild_id, user_id, item)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_familiar_equipped
+ON familiar_inventory(guild_id, user_id) WHERE equipped = 1;
+
 -- Per-user, per-action cooldown timestamps.
 -- 'action' is a free-form key: 'daily', 'work', 'rob', etc.
 -- Adding a new cooldown requires no schema change — just use a new action name.
@@ -191,31 +203,37 @@ async def get_user(db, guild_id: int, user_id: int) -> dict:
             (guild_id, user_id),
         )
         await db.commit()
-        return {
-            "guild_id": guild_id, "user_id": user_id,
-            "xp": 0, "balance": 0, "bank_balance": 0,
-            "messages": 0, "boost_until": 0.0,
-        }
-    return dict(row)
+        async with db.execute("SELECT * FROM economy_users WHERE guild_id=? AND user_id=?", (guild_id, user_id)) as cur:
+            row = await cur.fetchone()
+    return {**dict(row), "_loaded_balance": row["balance"]}
 
 
 async def save_user(db, user: dict):
-    """Upsert a user dict. Only touches economy_users columns."""
-    await db.execute(
+    """Apply wallet deltas so an overlapping reward or shop purchase survives this save."""
+    params = {**user, "balance_delta": None}
+    if "_loaded_balance" in user:
+        params["balance_delta"] = user["balance"] - user["_loaded_balance"]
+    async with db.execute(
         """
         INSERT INTO economy_users
             (guild_id, user_id, xp, balance, bank_balance, messages, boost_until)
         VALUES (:guild_id, :user_id, :xp, :balance, :bank_balance, :messages, :boost_until)
         ON CONFLICT(guild_id, user_id) DO UPDATE SET
             xp           = excluded.xp,
-            balance      = excluded.balance,
+            balance      = COALESCE(economy_users.balance + :balance_delta, excluded.balance),
             bank_balance = excluded.bank_balance,
             messages     = excluded.messages,
             boost_until  = excluded.boost_until
+        WHERE :balance_delta IS NULL OR economy_users.balance + :balance_delta >= 0
+        RETURNING balance
         """,
-        user,
-    )
+        params,
+    ) as cursor:
+        row = await cursor.fetchone()
     await db.commit()
+    if row is None:
+        raise ValueError("Your available balance changed before the transaction completed.")
+    user["balance"] = user["_loaded_balance"] = row[0]
 
 
 async def get_all_users(db, guild_id: int) -> list[dict]:

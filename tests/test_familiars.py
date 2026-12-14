@@ -1,0 +1,75 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import aiosqlite
+
+import db
+from cogs import familiars as shop
+from cogs.economy_shop import detail
+from enums import Cooldown
+
+
+class FamiliarTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(patch.object(db, "DB_PATH", str(Path(folder.name) / "echo.db")))
+        self.conn = await aiosqlite.connect(db.DB_PATH)
+        self.addAsyncCleanup(self.conn.close)
+        self.conn.row_factory = aiosqlite.Row
+        await self.conn.executescript(db._SCHEMA)
+        self.owner = (1, 7)
+        self.user = await db.get_user(self.conn, *self.owner)
+        self.user["balance"] = 100000
+        await db.save_user(self.conn, self.user)
+
+    async def test_purchase_hatch_equip_and_claim(self):
+        await shop.purchase(self.owner, "moss")
+        with patch.object(shop.random, "choices", return_value=["fox"]):
+            result = await asyncio.gather(*(shop.hatch(self.owner, "moss") for _ in range(2)),
+                                          return_exceptions=True)
+        self.assertIn(("fox", True), result)
+        self.assertEqual(sum(isinstance(r, ValueError) for r in result), 1)
+        with self.assertRaises(ValueError):
+            await shop.equip(self.owner, "dragon")
+        await shop.purchase(self.owner, "dawn")
+        await shop.purchase(self.owner, "dawn")
+        amount, balance, effects = await shop.claim(self.owner, Cooldown.DAILY, 10000)
+        self.assertEqual((amount, balance), (23000, 87000))
+        self.assertIn("Ember Fox", effects)
+        with self.assertRaises(ValueError):
+            await shop.claim(self.owner, Cooldown.DAILY, 10000)
+        self.user["xp"] += 5
+        await db.save_user(self.conn, self.user)
+        self.assertEqual(self.user["balance"], balance)
+        rows = await shop.inventory(self.conn, self.owner)
+        self.assertIn(("dawn", 1, 0), [tuple(row) for row in rows])
+        self.assertEqual(await shop.inventory(self.conn, (2, 7)), [])
+
+    async def test_luck_spent_on_valid_games_only(self):
+        await shop.purchase(self.owner, "brooch")
+        for game in ("coinflip", "slots"):
+            with self.assertRaises(ValueError):
+                await shop.play(self.owner, game, "200000")
+            with patch.object(shop, "roll", side_effect=[("lose", -1), ("win", 1)]), patch.object(shop.random, "randrange", return_value=0):
+                bet, face, delta, balance, multiplier, chance, rerolled = await shop.play(self.owner, game, "500")
+            self.assertEqual((bet, face, delta, chance, rerolled), (500, "win", 500, 25, True))
+        await shop.purchase(self.owner, "glass")
+        self.assertEqual((await shop.claim(self.owner, Cooldown.WORK, 1500))[0], 3000)
+        rows = await shop.inventory(self.conn, self.owner)
+        self.assertEqual([tuple(row) for row in rows], [("brooch", 3, 0)])
+
+    async def test_egg_rates_and_art(self):
+        for weights in shop.EGGS.values():
+            self.assertEqual(sum(weights.values()), 100)
+            self.assertEqual(set(weights), set(shop.PETS))
+        for key in (*shop.SHOP, *shop.PETS):
+            card = detail(key)
+            try:
+                self.assertEqual(card["embed"].thumbnail.url, "attachment://" + card["file"].filename)
+                self.assertEqual(card["file"].fp.read(2), b"\xff\xd8")
+            finally:
+                card["file"].close()

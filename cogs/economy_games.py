@@ -3,8 +3,9 @@ from discord.ext import commands
 import random
 
 import db as database
+from . import familiars
 from .economy_utils import (
-    MODULE, SLOT_REELS, SLOT_PAYOUTS, PAIR_MULTIPLIER, CARD_DECK,
+    MODULE, PAIR_MULTIPLIER, CARD_DECK,
     FD, RB, WB, WC, HS, CD, YS, WS, DM, FR,
     hand_value, card_str, resolve_bet, parse_amount,
 )
@@ -272,29 +273,33 @@ class EmbersGames(commands.Cog):
             return None, None
         return bet, user
 
-    @commands.command(name="coinflip", aliases=["cf", "flip"])
-    async def coinflip(self, ctx, bet: str):
+    async def luck_game(self, ctx, bet, game, title):
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return
-        amount, user = await self._check_bet(ctx, bet)
-        if amount is None:
-            return
-        won  = random.random() < 0.5
-        side = random.choice(["Heads", "Tails"])
-        if won:
-            user["balance"] = user.get("balance", 0) + amount
-            result = f"{FD} **{side}** — You win **+{amount:,} Embers**!"
+        try:
+            amount, face, delta, balance, multiplier, chance, rerolled = await familiars.play(
+                (ctx.guild.id, ctx.author.id), game, bet
+            )
+        except ValueError as error:
+            return await ctx.send(str(error))
+        if multiplier == PAIR_MULTIPLIER:
+            result = f"{YS} **Pair!** +{delta:,} Embers"
+        elif delta >= 0:
+            result = f"{FD} **You win {delta:,} Embers!**"
         else:
-            user["balance"] = max(0, user.get("balance", 0) - amount)
-            result = f"{CD} **{side}** — You lose **{amount:,} Embers**."
-        await database.save_user(self.bot.db, user)
+            result = f"{CD} You lose **{-delta:,} Embers**."
         embed = discord.Embed(
-            title=f"{WS} Ember Flip {WS}",
-            description=f"{WC} **Wager:** {amount:,} Embers\n\n{result}\n\nBalance: **{user['balance']:,}**",
-            color=discord.Color.from_rgb(208, 208, 208),
+            title=f"{WS} {title} {WS}", color=0xD0D0D0,
+            description=f"{WC} **Wager** · {amount:,} Embers\n\n**{face}**\n{result}\n\nWallet · **{balance:,}**",
         )
-        embed.set_footer(text="The echo does not choose sides.")
+        if chance:
+            embed.add_field(name=f"{YS} Luck", value=f"{chance}% reroll chance" +
+                            (" · Your luck granted a second roll." if rerolled else ""), inline=False)
         await ctx.send(embed=embed)
+
+    @commands.command(name="coinflip", aliases=["cf", "flip"])
+    async def coinflip(self, ctx, bet: str):
+        await self.luck_game(ctx, bet, "coinflip", "Ember Flip")
 
     @commands.command(name="blackjack", aliases=["bj"])
     async def blackjack(self, ctx, bet: str):
@@ -324,38 +329,7 @@ class EmbersGames(commands.Cog):
 
     @commands.command(name="slots")
     async def slots(self, ctx, bet: str):
-        if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
-            return
-        amount, user = await self._check_bet(ctx, bet)
-        if amount is None:
-            return
-        reels      = tuple(random.choice(SLOT_REELS) for _ in range(3))
-        multiplier = SLOT_PAYOUTS.get(reels, 0)
-        if multiplier == 0 and len(set(reels)) == 2:
-            multiplier = PAIR_MULTIPLIER
-        if multiplier > 0:
-            winnings        = int(amount * multiplier)
-            user["balance"] = user.get("balance", 0) + winnings
-            result = (
-                f"{FD} **You win! +{winnings:,} Embers** ({multiplier}×)"
-                if multiplier >= 1 else
-                f"{YS} **Pair!** +{winnings:,} Embers (0.5×)"
-            )
-        else:
-            user["balance"] = max(0, user.get("balance", 0) - amount)
-            result = f"{CD} **No match.** You lost **{amount:,} Embers**."
-        await database.save_user(self.bot.db, user)
-        embed = discord.Embed(
-            title=f"{WS} Ember Slots {WS}",
-            description=(
-                f"{WC} **Wager:** {amount:,} Embers\n\n"
-                f"┃ {reels[0]}  {reels[1]}  {reels[2]} ┃\n\n"
-                f"{result}\n\nBalance: **{user['balance']:,}**"
-            ),
-            color=discord.Color.from_rgb(208, 208, 208),
-        )
-        embed.set_footer(text="Three of a kind. The echo does not forget.")
-        await ctx.send(embed=embed)
+        await self.luck_game(ctx, bet, "slots", "Ember Slots")
 
     @commands.command(name="duel")
     async def duel(self, ctx, member: discord.Member, bet: str):

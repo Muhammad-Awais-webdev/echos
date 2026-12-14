@@ -107,7 +107,9 @@ class EssenceXP(commands.Cog):
         await ctx.send(embed=embed)
 
     @commands.command(name="hierarchy")
-    async def hierarchy(self, ctx):
+    async def hierarchy(self, ctx, scope: str = ""):
+        if scope.lower() == "global":
+            return await self.bot.get_cog("GlobalLeaderboards").send_board(ctx, "xp")
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
             return
         all_u   = await database.get_all_users(self.bot.db, ctx.guild.id)

@@ -3,14 +3,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import aiosqlite
 import discord
 from discord.ext import commands
 
 import db
-from cogs.arcade import Match, Vault, award
+from cogs.arcade import Match, SIGILS, VAULT_TIERS, Vault, award, vault_puzzle
 
 
 class ArcadeTests(unittest.IsolatedAsyncioTestCase):
@@ -34,10 +34,27 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.send_message.assert_awaited_once()
         panel.crew.append(2)
         await panel.lobby(interaction, "Start")
-        self.assertEqual(len(panel.sequence), 2)
+        self.assertEqual(len(panel.sequence), 4)
         await panel.press(interaction, panel.sequence[0])
         await panel.press(interaction, panel.sequence[1])
         self.assertEqual(panel.step, 1)
+
+    async def test_vault_cipher_and_payout_ladder(self):
+        for depth, (_, amount, length, count) in enumerate(VAULT_TIERS):
+            self.assertEqual(amount, (100_000, 250_000, 750_000, 1_500_000, 3_000_000)[depth])
+            alphabet = list(reversed(SIGILS[-count:]))
+            clue = [alphabet[n % count] for n in range(length)]
+            with patch("cogs.arcade.random.choices", return_value=clue):
+                raw, _, answer = vault_puzzle(depth, 2, alphabet)
+            self.assertEqual(raw, clue)
+            expected = (
+                clue,
+                clue[::-1],
+                clue[::2] + clue[1::2],
+                [symbol for n in range(length // 2) for symbol in (clue[n], clue[-n - 1])],
+                [alphabet[(alphabet.index(symbol) + 1) % count] for symbol in clue[::-1]],
+            )
+            self.assertEqual(answer, expected[depth])
 
     async def test_ttt_turns_and_win(self):
         a, b = (SimpleNamespace(id=n, mention=str(n)) for n in (1, 2))
@@ -57,10 +74,23 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(tiles[0].emoji, tiles[3].emoji)
         self.assertEqual(rematch.label, "Rematch")
 
+    async def test_connect_four_clears_board_after_a_win(self):
+        red, yellow = (SimpleNamespace(id=n, mention=f"<@{n}>") for n in (1, 2))
+        match = Match(SimpleNamespace(author=red), yellow, "Connect Four")
+        interaction = SimpleNamespace(user=yellow, response=AsyncMock())
+        await match.answer(interaction, True)
+        self.assertEqual([button.label for button in match.children], list("1234567"))
+        self.assertIn("🟥 <@1>   ·   🟨 <@2>", interaction.response.edit_message.await_args.kwargs["embed"].description)
+        for player, column in [(red, 0), (yellow, 1)] * 3 + [(red, 0)]:
+            interaction.user = player
+            await match.drop(interaction, column)
+        self.assertEqual([button.label for button in match.children], ["Rematch"])
+        self.assertEqual(interaction.response.edit_message.await_args.kwargs["embed"].description, "**<@1> wins!**")
+
     async def test_extensions_and_help(self):
-        async with commands.Bot(command_prefix="!", intents=discord.Intents.none()) as bot:
+        async with commands.Bot(command_prefix="!", intents=discord.Intents.none(), help_command=None) as bot:
             for module in ("whispers", "sticky", "economy_xp", "economy_wallet", "economy_games",
-                           "economy_shop", "admin", "admin_help", "arcade"):
+                           "economy_shop", "admin", "admin_help", "arcade", "leaderboards"):
                 await bot.load_extension(f"cogs.{module}")
             for name in ("heist", "ttt", "rps", "words", "wholesome", "echo"):
                 self.assertIsNotNone(bot.get_command(name))
@@ -71,8 +101,10 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
             ctx = SimpleNamespace(author=SimpleNamespace(id=1), guild=SimpleNamespace(owner_id=2),
                                   bot=bot, command=None, send=AsyncMock())
             help_cmd = bot.get_command("echo")
-            await help_cmd.callback(help_cmd.cog, ctx, "Games")
+            await help_cmd.callback(help_cmd.cog, ctx, page="Games")
             sent = ctx.send.await_args.kwargs
             self.assertIn("!ttt", sent["embed"].description)
             self.assertNotIn("Admin", sent["view"].pages)
+            await help_cmd.callback(help_cmd.cog, ctx, page="heist")
+            self.assertIn("right to left", ctx.send.await_args.kwargs["embed"].description)
 
