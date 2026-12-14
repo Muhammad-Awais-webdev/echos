@@ -45,12 +45,12 @@ class Stock:
 
 LUCK_BONUS = 25
 SHOP = {
-    "brooch": Stock("Butterfly Brooch", 3000, "Uncommon",
+    "brooch": Stock("Butterfly Brooch", 60_000, "Uncommon",
                     f"+{LUCK_BONUS}% chance to reroll a losing coin flip or slot spin. Lasts 5 wagers.", 5),
-    "dawn": Stock("Dawn Medallion", 8000, "Rare", "Doubles your next daily `!gather` reward."),
-    "glass": Stock("Violet Hourglass", 900, "Uncommon", "Doubles your next hourly `!invoke` reward."),
-    "moss": Stock("Moss Egg", 20000, "Common", "A fleck of gold stirs beneath its shell."),
-    "astral": Stock("Astral Egg", 75000, "Rare", "A tiny constellation shifts across its shell."),
+    "dawn": Stock("Dawn Medallion", 14_000, "Rare", "Doubles your next daily `!gather` reward."),
+    "glass": Stock("Violet Hourglass", 5_000, "Uncommon", "Doubles your next hourly `!invoke` reward."),
+    "moss": Stock("Moss Egg", 225_000, "Common", "Hatches a familiar, usually a Candle Moth or Ember Fox."),
+    "astral": Stock("Astral Egg", 850_000, "Rare", "Hatches a familiar with better odds for a Sapphire Owl or Astral Wyrm."),
 }
 EGGS = {
     "moss": {"moth": 65, "fox": 28, "owl": 6, "dragon": 1},

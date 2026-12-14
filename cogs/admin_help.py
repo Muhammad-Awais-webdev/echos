@@ -29,7 +29,7 @@ COMMAND_GUIDE = {
         "**Survival** — Join the lobby and wait for your turn. Watch the countdown and type a fresh "
         "word before time runs out. A timeout costs one of your two lives."
     ),
-    "relics": "Open with `!shop` or `!relics`. Inspect charms, eggs, and familiars from the dropdown or use `!shop <key>`. Server relics show numeric IDs.",
+    "relics": "Open with `!shop` or `!relics`. Use the arrows to browse power-ups, eggs, and server relics. Use `!shop <key>` for item details and hatch odds. Server relics show numeric IDs.",
     "bind": "Purchase a Reliquary item with Embers. Use the item ID for server relics or the key shown by `!shop` for a charm or egg.",
     "hatch": "Hatch an egg from your Reliquary. Use `!hatch moss` or `!hatch astral` to roll for a familiar using that egg's displayed odds.",
     "pets": "View your hatched familiars. Pass a pet key to equip it. One equipped familiar supplies its listed daily, hourly, or luck bonus.",
