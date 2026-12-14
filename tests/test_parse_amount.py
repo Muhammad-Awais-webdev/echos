@@ -2,7 +2,7 @@
 
 import unittest
 
-from cogs.economy_utils import parse_amount, resolve_bet
+from cogs.economy_utils import MAX_WAGER, parse_amount, parse_wager, resolve_bet
 
 
 class TestParseAmountValidInputs(unittest.TestCase):
@@ -161,7 +161,16 @@ class TestResolveBet(unittest.TestCase):
         self.assertEqual(resolve_bet(self._user(10_000), "5k"), (5_000, None))
 
     def test_suffix_m(self):
-        self.assertEqual(resolve_bet(self._user(5_000_000), "2m"), (2_000_000, None))
+        self.assertEqual(resolve_bet(self._user(5_000_000), "50k"), (MAX_WAGER, None))
+
+    def test_over_cap_wager_is_rejected(self):
+        amount, error = resolve_bet(self._user(5_000_000), "2m")
+        self.assertEqual(amount, 0)
+        self.assertIn("50,000", error)
+        self.assertEqual(parse_wager("50001"), (0, error))
+
+    def test_all_uses_at_most_the_wager_cap(self):
+        self.assertEqual(resolve_bet(self._user(5_000_000), "all"), (MAX_WAGER, None))
 
     def test_invalid_returns_error(self):
         val, err = resolve_bet(self._user(1000), "abc")

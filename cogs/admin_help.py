@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 
-from .economy_utils import CD, FD, HS, RB, WB, WC, WS, YS, admin_only
+from .economy_utils import CD, FD, HS, MAX_WAGER, RB, WB, WC, WS, YS, admin_only
 
 
 COMMAND_GUIDE = {
@@ -164,6 +164,10 @@ class AdminHelp(commands.Cog):
             detail = COMMAND_GUIDE.get(command.qualified_name) or command.help or command.short_doc
             if not detail:
                 detail = "Run this command to see its response."
+            if command.name in {"coinflip", "slots", "blackjack", "roulette", "guess", "duel"}:
+                detail += f"\nMaximum wager: **{MAX_WAGER:,} Embers** per player."
+                if command.name != "duel":
+                    detail += " `all` uses your wallet balance up to that cap."
             if command.aliases:
                 aliases = ", ".join(f"`!{alias}`" for alias in command.aliases)
                 detail += f"\nAliases: {aliases}"

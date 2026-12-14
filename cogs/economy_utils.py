@@ -53,6 +53,7 @@ SLOT_PAYOUTS = {
     ("💣", "💣", "💣"):  2,
 }
 PAIR_MULTIPLIER = 0.5
+MAX_WAGER = 50_000
 
 
 # ── Pure helper functions ─────────────────────────────────────────────────────
@@ -121,11 +122,17 @@ def resolve_bet(user: dict, raw: str) -> tuple[int, str | None]:
         bal = user.get("balance", 0)
         if bal <= 0:
             return 0, "✦ You have no Embers to wager."
-        return bal, None
-    amt, err = parse_amount(raw)
-    if err:
-        return 0, err
-    return amt, None
+        return min(bal, MAX_WAGER), None
+    return parse_wager(raw)
+
+
+def parse_wager(raw: str) -> tuple[int, str | None]:
+    amount, error = parse_amount(raw)
+    if error:
+        return 0, error
+    if amount > MAX_WAGER:
+        return 0, f"✦ The maximum wager is **{MAX_WAGER:,} Embers**."
+    return amount, None
 
 
 # ── Blackjack helpers ─────────────────────────────────────────────────────────
