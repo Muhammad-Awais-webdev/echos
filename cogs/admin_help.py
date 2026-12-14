@@ -21,7 +21,14 @@ COMMAND_GUIDE = {
     "connect4": "Challenge one player to Connect Four. Choose a numbered column and be the first to connect four pieces.",
     "rps": "Challenge one player to Rock Paper Scissors. Picks are private, and the first player to win two rounds wins the match.",
     "wholesome": "Draw a small, optional kindness prompt. Use Another idea for a fresh prompt, I did it for a private acknowledgment, or Dismiss to close it.",
-    "words": "Start a word game. `rush` is a race to three points, `longest` scores the longest valid entry, and `survival` is a turn-based elimination game.",
+    "words": (
+        "Type a dictionary word in the channel that contains the displayed letters.\n"
+        "**Rush** — Be the first to score three points.\n"
+        "**Longest** — Type your entries while the round is open. Echo reacts to valid words and "
+        "counts your longest one. Players with equally long entries tie.\n"
+        "**Survival** — Join the lobby and wait for your turn. Watch the countdown and type a fresh "
+        "word before time runs out. A timeout costs one of your two lives."
+    ),
     "relics": "Open with `!shop` or `!relics`. Inspect charms, eggs, and familiars from the dropdown or use `!shop <key>`. Server relics show numeric IDs.",
     "bind": "Purchase a Reliquary item with Embers. Use the item ID for server relics or the key shown by `!shop` for a charm or egg.",
     "hatch": "Hatch an egg from your Reliquary. Use `!hatch moss` or `!hatch astral` to roll for a familiar using that egg's displayed odds.",
