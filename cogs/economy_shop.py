@@ -9,7 +9,7 @@ from enums import ItemType
 from .economy_utils import (
     MODULE, BOOST_MULTIPLIER,
     FD, RB, WB, WC, CD, YS, WS,
-    owner_only, parse_amount,
+    admin_only, parse_amount,
 )
 
 
@@ -111,7 +111,7 @@ class ReliquaryShop(commands.Cog):
         await ctx.send(embed=embed)
 
     @commands.command(name="relicadd")
-    @owner_only()
+    @admin_only()
     async def relic_add(self, ctx, price: str, *, name: str):
         amount, err = parse_amount(price)
         if err:
@@ -122,7 +122,7 @@ class ReliquaryShop(commands.Cog):
         await ctx.send(f"{WC} Added **{name}** to the reliquary for {FD} **{amount:,}** (ID: `{item_id}`).")
 
     @commands.command(name="relicrole")
-    @owner_only()
+    @admin_only()
     async def relic_role(self, ctx, role: discord.Role, price: int, *, name: str = ""):
         if price <= 0:
             return await ctx.send("✦ Price must be positive.")
@@ -135,7 +135,7 @@ class ReliquaryShop(commands.Cog):
         )
 
     @commands.command(name="relicboost")
-    @owner_only()
+    @admin_only()
     async def relic_boost(self, ctx, price: int, hours: int, *, name: str):
         if price <= 0 or hours <= 0:
             return await ctx.send("✦ Price and hours must be positive.")
@@ -147,7 +147,7 @@ class ReliquaryShop(commands.Cog):
         )
 
     @commands.command(name="relicremove")
-    @owner_only()
+    @admin_only()
     async def relic_remove(self, ctx, item_id: str):
         try:
             iid = int(item_id)

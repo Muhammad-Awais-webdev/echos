@@ -11,7 +11,7 @@ from .economy_utils import (
     ROB_COOLDOWN, ROB_SUCCESS_CHANCE, ROB_STEAL_MIN, ROB_STEAL_MAX, ROB_FAIL_PENALTY,
     FD, RB, WB, WC, HS, CD, YS, WS,
     phase_label, xp_for_level, level_from_xp,
-    WORK_LINES, owner_only, parse_amount,
+    WORK_LINES, admin_only, parse_amount,
 )
 
 PROTECTED_USERS = {713421146896203859, 952049826089037894}
@@ -383,14 +383,14 @@ class EssenceWallet(commands.Cog):
     # ── Owner commands ────────────────────────────────────────────────────────
 
     @commands.command(name="resetrobcd", aliases=["rr", "rrcd"])
-    @owner_only()
+    @admin_only()
     async def reset_rob_cd(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         await database.set_cooldown(self.bot.db, ctx.guild.id, member.id, Cooldown.ROB, 0.0)
         await ctx.send(f"{FD} Cooldown reset for **{member.display_name}**.")
 
     @commands.command(name="giveembers", aliases=["gae", "ge"])
-    @owner_only()
+    @admin_only()
     async def give_embers(self, ctx, member: discord.Member, amount: str):
         amt, err = parse_amount(amount)
         if err:
@@ -401,7 +401,7 @@ class EssenceWallet(commands.Cog):
         await ctx.send(f"{FD} Granted **{amt:,} Embers** to **{member.display_name}**.")
 
     @commands.command(name="setphase")
-    @owner_only()
+    @admin_only()
     async def set_phase(self, ctx, member: discord.Member, level: int):
         if level < 0:
             return await ctx.send("✦ Phase must be 0 or higher.")

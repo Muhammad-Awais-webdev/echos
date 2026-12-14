@@ -7,19 +7,13 @@ from dotenv import load_dotenv
 
 import db as database
 from enums import Permission
+from cogs.economy_utils import UNIVERSAL_OWNER, is_admin
 
 load_dotenv()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 TOKEN = os.environ['DISCORD_TOKEN']
 
-BOT_OWNERS = {
-    615675092810334249, # Bella
-    713421146896203859, # Sear
-    952049826089037894, # Cyclone
-    680811905815674931,  # Midnight
-    324442386816172035  # Mystic
-}
 
 # ── Intents ───────────────────────────────────────────────────────────────────
 intents = discord.Intents.default()
@@ -27,8 +21,7 @@ intents.message_content = True
 intents.members = True
 intents.guilds = True
 
-bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
-bot.BOT_OWNERS = BOT_OWNERS
+bot = commands.Bot(command_prefix="!", intents=intents, help_command=None, owner_id=UNIVERSAL_OWNER)
 
 # ── JSON helpers (kept for highlights + sticky only) ──────────────────────────
 def load_json(path: str, default=None):
@@ -52,7 +45,7 @@ bot.save_json = save_json
 async def global_access_check(ctx):
     if ctx.guild is None:
         return False
-    if ctx.author.id in bot.BOT_OWNERS or ctx.author.id == ctx.guild.owner_id:
+    if await is_admin(bot, ctx.author.id):
         return True
     allowed_channels = await database.get_allowed_channels(bot.db, ctx.guild.id)
     if allowed_channels and ctx.channel.id not in allowed_channels:
@@ -90,6 +83,7 @@ _COGS = [
     "cogs.economy_shop",
     "cogs.admin",
     "cogs.admin_help",
+    "cogs.arcade",
 ]
 
 async def main():

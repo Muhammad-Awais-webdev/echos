@@ -29,6 +29,14 @@ _SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS bot_admins (
+    user_id INTEGER PRIMARY KEY,
+    active INTEGER NOT NULL DEFAULT 1
+);
+INSERT OR IGNORE INTO bot_admins(user_id) VALUES
+    (615675092810334249), (952049826089037894),
+    (680811905815674931), (324442386816172035);
+
 -- Core user stats: permanent progression + current balances + active boost.
 -- Cooldowns live in their own table so new actions never need a schema change.
 CREATE TABLE IF NOT EXISTS economy_users (
@@ -138,6 +146,15 @@ CREATE INDEX IF NOT EXISTS idx_highlights_guild ON highlights (guild_id);
 
 -- Channel whitelist: if rows exist for a guild, only those channels can use the bot.
 -- Empty = all channels allowed.
+CREATE TABLE IF NOT EXISTS heist_rewards (
+    event_id INTEGER NOT NULL,
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    awarded_at INTEGER NOT NULL,
+    PRIMARY KEY (event_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_heist_rewards ON heist_rewards(guild_id, user_id, awarded_at);
+
 CREATE TABLE IF NOT EXISTS channel_filters (
     guild_id   INTEGER NOT NULL,
     channel_id INTEGER NOT NULL,
