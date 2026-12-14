@@ -3,14 +3,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import aiosqlite
 import discord
 from discord.ext import commands
 
 import db
-from cogs.arcade import Match, Vault, award
+from cogs.arcade import Match, SIGILS, VAULT_TIERS, Vault, award, vault_puzzle
 
 
 class ArcadeTests(unittest.IsolatedAsyncioTestCase):
@@ -34,10 +34,26 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.send_message.assert_awaited_once()
         panel.crew.append(2)
         await panel.lobby(interaction, "Start")
-        self.assertEqual(len(panel.sequence), 2)
+        self.assertEqual(len(panel.sequence), 4)
         await panel.press(interaction, panel.sequence[0])
         await panel.press(interaction, panel.sequence[1])
         self.assertEqual(panel.step, 1)
+
+    async def test_vault_cipher_and_payout_ladder(self):
+        for depth, (_, amount, length, count) in enumerate(VAULT_TIERS):
+            self.assertEqual(amount, (100_000, 250_000, 750_000, 1_500_000, 3_000_000)[depth])
+            clue = [SIGILS[n % count] for n in range(length)]
+            with patch("cogs.arcade.random.choices", return_value=clue):
+                raw, _, answer = vault_puzzle(depth, 2)
+            self.assertEqual(raw, clue)
+            expected = (
+                clue,
+                clue[::-1],
+                clue[::2] + clue[1::2],
+                [symbol for n in range(length // 2) for symbol in (clue[n], clue[-n - 1])],
+                [SIGILS[(SIGILS.index(symbol) + 1) % count] for symbol in clue[::-1]],
+            )
+            self.assertEqual(answer, expected[depth])
 
     async def test_ttt_turns_and_win(self):
         a, b = (SimpleNamespace(id=n, mention=str(n)) for n in (1, 2))

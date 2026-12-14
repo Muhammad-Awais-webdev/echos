@@ -8,10 +8,13 @@ COMMAND_GUIDE = {
     "echo": "Open the paginated command guide. Pass a page name such as `games`, `events`, or `economy` to jump there.",
     "heist": (
         "**1. Recruit** — Open a 60-second lobby. Two to five players can join. The host presses Start.\n"
-        "**2. Break the seal** — Echo shows a row of symbols. On your turn, press the next symbol "
-        "from left to right. A wrong symbol or timeout ends the run.\n"
-        "**3. Vote** — Cash out for 40 Embers each or go deeper. A tie cashes out. The deeper seal "
-        "adds a symbol and reads right to left. Clear it for 90 Embers each.\n"
+        "**2. Break each seal** — Follow the rule shown above the symbols. Crew members take turns "
+        "pressing one symbol each. The first seal reads left to right, the second right to left, "
+        "and later seals use odd and even positions, outside-in reading, and a substitution key. "
+        "A wrong symbol or timeout loses the pot.\n"
+        "**3. Vote after every clear** — Cash out or risk the pot to go deeper. A tie cashes out. "
+        "Payouts per eligible player are **100,000 → 250,000 → 750,000 → 1,500,000 → 3,000,000 Embers**. "
+        "The final seal pays automatically.\n"
         "**Payouts** — Entry is free. Each player can collect once per hour. The server can open one lobby every two minutes."
     ),
     "ttt": "Challenge one player to button-based Tic-Tac-Toe. Players alternate turns, and the board stays visible until the match ends.",

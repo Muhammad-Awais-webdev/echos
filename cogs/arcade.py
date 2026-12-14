@@ -15,7 +15,36 @@ from .kindness_prompts import next_prompt
 
 LINES = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
 CLUSTERS = ("str", "ing", "art", "est", "ate", "all", "ore", "and")
-SIGILS = ("Crystal", "Star", "Candle", "Butterfly")
+SIGILS = ("△", "□", "◇", "○", "⊕", "⊗", "⌘", "Ψ")
+VAULT_TIERS = (
+    ("Outer Seal", 100_000, 4, 4),
+    ("Mirror Seal", 250_000, 6, 5),
+    ("Interleaved Seal", 750_000, 8, 6),
+    ("Shifting Seal", 1_500_000, 10, 7),
+    ("Cipher Seal", 3_000_000, 12, 8),
+)
+
+
+def vault_puzzle(depth, crew_size):
+    """Return the raw clue, its instructions, and the required button sequence."""
+    _, _, length, alphabet_size = VAULT_TIERS[depth]
+    alphabet = SIGILS[:alphabet_size]
+    clue = random.choices(alphabet, k=max(length, crew_size))
+    if depth == 0:
+        return clue, "Read left to right.", clue
+    if depth == 1:
+        return clue, "Read right to left.", clue[::-1]
+    if depth == 2:
+        return clue, "Read odd positions first (1, 3, 5 …), then even positions (2, 4, 6 …).", clue[::2] + clue[1::2]
+    if depth == 3:
+        middle = len(clue) // 2
+        pairs = zip(clue[:middle], reversed(clue[middle:]))
+        answer = [symbol for pair in pairs for symbol in pair]
+        return clue, "Alternate from the outside in: leftmost, rightmost, second from left, second from right, and so on.", answer
+    shifted = alphabet[1:] + alphabet[:1]
+    cipher = dict(zip(alphabet, shifted))
+    key = " · ".join(f"{before} → {after}" for before, after in cipher.items())
+    return clue, f"Read right to left, replacing every symbol using this key.\n`{key}`", [cipher[symbol] for symbol in reversed(clue)]
 MARKS = (RB, WC)
 CONNECT_MARKS = ("🟥", "🟨")
 ICONS = {
@@ -27,7 +56,6 @@ BUTTON_ICONS = {
     "Accept": YS, "Decline": WS, "Rematch": HS, "Another idea": WB,
     "I did it": YS, "Dismiss": WS, "Join": WB, "Leave": WS,
     "Start": HS, "Cancel": WS, "Cash Out": FD, "Go Deeper": DM,
-    "Crystal": WC, "Star": HS, "Candle": CD, "Butterfly": RB,
     "Rock": "🪨", "Paper": "📜", "Scissors": "✂️", "Submit word": CD,
 }
 
@@ -249,12 +277,12 @@ class Vault(Panel):
     def __init__(self, ctx):
         super().__init__(ctx, timeout=60)
         self.crew = [ctx.author.id]
-        self.depth = 1
+        self.depth = 0
         for action in ("Join", "Leave", "Start", "Cancel"):
             self.button(action, self.lobby, action)
 
     def roster(self):
-        return "**Gather your crew**\n2–5 players · One reward per player per hour\n\n" + " ".join(f"<@{u}>" for u in self.crew)
+        return "**Gather your crew**\n2–5 players · One payout per player per hour\n**100,000–3,000,000 Embers per eligible player**\n\n" + " ".join(f"<@{u}>" for u in self.crew)
 
     async def lobby(self, i, action):
         user = i.user.id
@@ -273,16 +301,20 @@ class Vault(Panel):
     async def puzzle(self, i):
         self.clear_items()
         self.step = 0
-        self.sequence = random.choices(SIGILS, k=len(self.crew) + self.depth - 1)
-        for symbol in SIGILS:
-            self.button(symbol, self.press, symbol)
+        self.raw_clue, self.instructions, self.sequence = vault_puzzle(self.depth, len(self.crew))
+        for index, symbol in enumerate(SIGILS[:VAULT_TIERS[self.depth][3]]):
+            self.button(symbol, self.press, symbol, row=index // 4)
         await self.update(i, self.clue())
 
     def clue(self):
-        seq = self.sequence if self.depth == 1 else self.sequence[::-1]
-        order = "left to right" if self.depth == 1 else "right to left"
+        name, amount, _, _ = VAULT_TIERS[self.depth]
         player = self.crew[self.step % len(self.crew)]
-        return f"**Vault seal {self.depth}**\nRead {order}: {' · '.join(BUTTON_ICONS[s] for s in seq)}\n<@{player}>, select symbol {self.step + 1}."
+        return (
+            f"**{self.depth + 1}/{len(VAULT_TIERS)} · {name}**\n"
+            f"Clear this seal for **{amount:,} Embers each**.\n\n"
+            f"{self.instructions}\n`{'  '.join(self.raw_clue)}`\n\n"
+            f"<@{player}>, choose symbol **{self.step + 1}/{len(self.sequence)}**."
+        )
 
     async def press(self, i, symbol):
         if i.user.id != self.crew[self.step % len(self.crew)]:
@@ -292,30 +324,44 @@ class Vault(Panel):
         self.step += 1
         if self.step < len(self.sequence):
             return await self.update(i, self.clue())
-        if self.depth == 2:
+        if self.depth == len(VAULT_TIERS) - 1:
             return await self.cash(i)
         self.clear_items()
         self.votes = {}
         for action in ("Cash Out", "Go Deeper"):
             self.button(action, self.vote, action)
-        await self.update(i, "Vote to collect 40 Embers each or risk them for 90. A tie cashes out.")
+        await self.update(i, self.vote_prompt())
+
+    def vote_prompt(self):
+        current = VAULT_TIERS[self.depth][1]
+        next_payout = VAULT_TIERS[self.depth + 1][1]
+        return (
+            f"**Seal cleared · {len(self.votes)}/{len(self.crew)} votes**\n"
+            f"**Cash Out** for {current:,} Embers each, or **Go Deeper** for a shot at {next_payout:,} each.\n"
+            "Going deeper risks the current payout. A tie cashes out."
+        )
 
     async def vote(self, i, choice):
         if i.user.id not in self.crew or i.user.id in self.votes:
             return await i.response.send_message("One vote per crew member.", ephemeral=True)
         self.votes[i.user.id] = choice
         if len(self.votes) < len(self.crew):
-            return await i.response.send_message("Vote recorded.", ephemeral=True)
+            return await self.update(i, self.vote_prompt())
         if list(self.votes.values()).count("Go Deeper") > len(self.crew) / 2:
-            self.depth = 2
+            self.depth += 1
             return await self.puzzle(i)
         await self.cash(i)
 
     async def cash(self, i):
-        amount = 40 if self.depth == 1 else 90
+        amount = VAULT_TIERS[self.depth][1]
+        await i.response.defer()
         paid = await award(self.message.id, self.ctx.guild.id, self.crew, amount)
         names = " ".join(f"<@{u}>" for u in paid)
-        await self.finish(i, f"Vault cleared! {amount} Embers each for {names}." if paid else "Vault cleared! Everyone is on reward cooldown.")
+        result = f"**{amount:,} Embers each** for {names}." if paid else "Everyone is on reward cooldown."
+        if paid and len(paid) < len(self.crew):
+            result += "\nCrew members still on cooldown did not receive a payout."
+        self.stop()
+        await i.edit_original_response(embed=game_embed(self.title, f"**Vault cleared!**\n{result}"), view=None)
 
 
 class WordEntry(discord.ui.Modal, title="Longest Word"):
