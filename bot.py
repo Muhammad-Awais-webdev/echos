@@ -63,6 +63,8 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if getattr(ctx, "reliquary_error_reported", False):
+        return
     if isinstance(error, commands.CheckFailure):
         await ctx.message.delete(delay=3)
         await ctx.send("✦ You don't have permission to use this bot.", delete_after=5)
