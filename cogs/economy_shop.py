@@ -21,6 +21,11 @@ from .economy_utils import (
 logger = logging.getLogger(__name__)
 
 ART = Path(__file__).resolve().parents[1] / "assets" / "reliquary"
+# Pin the artwork so every page can use the same public image without a new upload.
+CATALOGUE_ART_URL = (
+    "https://raw.githubusercontent.com/Muhammad-Awais-webdev/echos/"
+    "126cf1622f5c1ada22a656ba5b058de00d9047d2/assets/reliquary"
+)
 RARITY_COLORS = {"Common": 0xA7BB97, "Uncommon": 0xE0A973, "Rare": 0x99B8EA, "Legendary": 0xC5A2F3}
 
 
@@ -111,7 +116,6 @@ class Catalogue(discord.ui.LayoutView):
         self.owner = owner
         self.pages = pages
         self.page = 0
-        self.with_art = True
         self.lock = asyncio.Lock()
 
     def render(self):
@@ -121,19 +125,11 @@ class Catalogue(discord.ui.LayoutView):
             discord.ui.TextDisplay(f"## {RB} The Reliquary {WB}\n**{heading}**"),
             accent_color=0xB83E58,
         )
-        files = []
         for name, info, art in rows:
             container.add_item(discord.ui.Separator())
             text = discord.ui.TextDisplay(f"### {name}\n{info}")
-            file = None
-            if self.with_art and art:
-                try:
-                    file = discord.File(ART / f"{art}.jpg")
-                except OSError:
-                    logger.warning("Reliquary artwork is unavailable for %s", art)
-            if file:
-                files.append(file)
-                thumbnail = discord.ui.Thumbnail(f"attachment://{file.filename}", description=name)
+            if art:
+                thumbnail = discord.ui.Thumbnail(f"{CATALOGUE_ART_URL}/{art}.jpg", description=name)
                 container.add_item(discord.ui.Section(text, accessory=thumbnail))
             else:
                 container.add_item(text)
@@ -159,7 +155,8 @@ class Catalogue(discord.ui.LayoutView):
                     previous = self.page
                     self.page = target
                     try:
-                        await self.deliver(interaction.response.edit_message, "attachments")
+                        self.render()
+                        await interaction.response.edit_message(view=self)
                     except Exception:
                         self.page = previous
                         raise
@@ -168,21 +165,6 @@ class Catalogue(discord.ui.LayoutView):
             controls.add_item(button)
         container.add_item(controls)
         self.add_item(container)
-        return files
-
-    async def deliver(self, send, file_arg="files"):
-        files = self.render()
-        try:
-            return await send(view=self, **{file_arg: files})
-        except discord.Forbidden as error:
-            if not files or error.code != 50013:
-                raise
-        finally:
-            for file in files:
-                file.close()
-        self.with_art = False
-        self.render()
-        return await send(view=self, **{file_arg: []})
 
     async def on_error(self, interaction, error, item):
         logger.error("Reliquary menu failed ref=%s", interaction.id, exc_info=error)
@@ -210,7 +192,8 @@ class ReliquaryShop(commands.Cog):
             return await ctx.send(f"{WC} Browse `!shop` for the item keys.")
         relics = await database.get_shop_items(self.bot.db, ctx.guild.id)
         catalogue = Catalogue(ctx.author.id, catalogue_pages(ctx.guild, relics))
-        await catalogue.deliver(ctx.send)
+        catalogue.render()
+        await ctx.send(view=catalogue)
 
     @relics.error
     async def relics_error(self, ctx, error):
