@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS cooldowns (
     PRIMARY KEY (guild_id, user_id, action)
 );
 
+CREATE TABLE IF NOT EXISTS cooldown_exemptions (
+    guild_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK(scope IN ('channel', 'player', 'server')),
+    target_id INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, action, scope, target_id)
+);
+
 -- Items owned by users. shop_item_id links to the original catalogue entry
 -- (nullable: SET NULL when a shop item is deleted, preserving the history row).
 CREATE TABLE IF NOT EXISTS inventory (
@@ -275,6 +283,30 @@ async def clear_bounties(db, guild_id: int, target_id: int):
 
 
 # ── Cooldowns ─────────────────────────────────────────────────────────────────
+
+async def cooldown_exempt(conn, guild_id, action, user_id, channel_id):
+    async with conn.execute("""
+        SELECT 1 FROM cooldown_exemptions
+        WHERE guild_id=? AND action=? AND (
+            scope='server' OR (scope='player' AND target_id=?) OR (scope='channel' AND target_id=?)
+        ) LIMIT 1
+    """, (guild_id, action, user_id, channel_id)) as cursor:
+        return await cursor.fetchone() is not None
+
+
+async def start_cooldown(conn, guild_id, user_id, action, now, seconds):
+    async with conn.execute("""
+        INSERT INTO cooldowns(guild_id,user_id,action,last_used) VALUES (?,?,?,?)
+        ON CONFLICT(guild_id,user_id,action) DO UPDATE SET last_used=excluded.last_used
+        WHERE cooldowns.last_used <= excluded.last_used - ?
+        RETURNING last_used
+    """, (guild_id, user_id, action, now, seconds)) as cursor:
+        started = await cursor.fetchone()
+    await conn.commit()
+    if started:
+        return 0
+    return max(0, await get_cooldown(conn, guild_id, user_id, action) + seconds - now)
+
 
 async def get_cooldown(db, guild_id: int, user_id: int, action: Cooldown) -> float:
     """Return the last_used timestamp for an action, or 0.0 if never used."""

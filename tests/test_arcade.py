@@ -26,6 +26,33 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
                 rows = await conn.execute_fetchall("SELECT user_id,balance FROM economy_users ORDER BY user_id")
             self.assertEqual(rows, [(1, 40), (2, 40), (3, 90)])
 
+    async def test_channel_cooldown_exemption_and_payout_reset(self):
+        from cogs.admin import Admin
+        from enums import Cooldown
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.db"
+            async with aiosqlite.connect(path) as conn:
+                conn.row_factory = aiosqlite.Row
+                await conn.executescript(db._SCHEMA)
+                ctx = SimpleNamespace(
+                    guild=SimpleNamespace(id=1),
+                    channel=SimpleNamespace(id=8, mention="<#8>"),
+                    send=AsyncMock(),
+                )
+                cog = SimpleNamespace(bot=SimpleNamespace(db=conn))
+                command = Admin.cooldown.callback
+                await command(cog, ctx, "off", "rob", "here")
+                self.assertTrue(await db.cooldown_exempt(conn, 1, Cooldown.ROB, 2, 8))
+                self.assertFalse(await db.cooldown_exempt(conn, 1, Cooldown.ROB, 2, 9))
+                await command(cog, ctx, "on", "rob", "here")
+                self.assertFalse(await db.cooldown_exempt(conn, 1, Cooldown.ROB, 2, 8))
+
+                self.assertEqual(await award(10, 1, [2], 40, path), [2])
+                await command(cog, ctx, "reset", "heist-payout", "server")
+                self.assertEqual(await award(10, 1, [2], 40, path), [])
+                self.assertEqual(await award(11, 1, [2], 40, path), [2])
+
     async def test_vault_requires_second_player(self):
         host = SimpleNamespace(id=1)
         panel = Vault(SimpleNamespace(author=host))
@@ -94,6 +121,9 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
                 await bot.load_extension(f"cogs.{module}")
             for name in ("heist", "ttt", "rps", "words", "wholesome", "echo"):
                 self.assertIsNotNone(bot.get_command(name))
+            self.assertIsNotNone(bot.get_command("cooldown"))
+            for removed in ("giveembers", "gae", "ge"):
+                self.assertIsNone(bot.get_command(removed))
             self.assertIn("string", bot.get_cog("Arcade").dictionary)
             bot.db = await aiosqlite.connect(":memory:")
             self.addAsyncCleanup(bot.db.close)
