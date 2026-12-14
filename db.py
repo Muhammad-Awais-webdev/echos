@@ -138,6 +138,15 @@ CREATE INDEX IF NOT EXISTS idx_highlights_guild ON highlights (guild_id);
 
 -- Channel whitelist: if rows exist for a guild, only those channels can use the bot.
 -- Empty = all channels allowed.
+CREATE TABLE IF NOT EXISTS heist_rewards (
+    event_id INTEGER NOT NULL,
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    awarded_at INTEGER NOT NULL,
+    PRIMARY KEY (event_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_heist_rewards ON heist_rewards(guild_id, user_id, awarded_at);
+
 CREATE TABLE IF NOT EXISTS channel_filters (
     guild_id   INTEGER NOT NULL,
     channel_id INTEGER NOT NULL,

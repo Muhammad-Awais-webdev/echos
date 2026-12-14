@@ -1,15 +1,48 @@
 import discord
 from discord.ext import commands
+
 from .economy_utils import owner_only
 
-FD = "<:FireDrop:1470746393160450052>"
-RB = "<a:RedButterflies:1470739935903354952>"
-WB = "<a:Whitebutterflies:1470742194984980480>"
-WC = "<a:WhiteCrystals:1470738643000889564>"
-HS = "<a:HangingStars:1470738099758956747>"
-CD = "<a:Candle:1470737591291740293>"
-YS = "<a:YellowSparkles:1470737619120947210>"
-WS = "<a:WhiteSparkles:1470737647084245106>"
+
+def category(command):
+    if command.checks or (command.parent and command.parent.checks):
+        return "Admin"
+    if command.name == "heist":
+        return "Events"
+    if command.name == "wholesome":
+        return "Wholesome"
+    module = command.callback.__module__.split(".")[-1]
+    if module in {"arcade", "economy_games"}:
+        return "Games"
+    if module.startswith("economy"):
+        return "Economy"
+    return "Community"
+
+
+class HelpMenu(discord.ui.View):
+    def __init__(self, ctx, pages):
+        super().__init__(timeout=180)
+        self.ctx = ctx
+        self.pages = pages
+        for page in pages:
+            button = discord.ui.Button(label=page)
+
+            async def open_page(interaction, selected=page):
+                if interaction.user.id != self.ctx.author.id:
+                    return await interaction.response.send_message("Open your own menu with !echo.", ephemeral=True)
+                await interaction.response.edit_message(embed=self.embed(selected), view=self)
+            button.callback = open_page
+            self.add_item(button)
+
+    def embed(self, page):
+        description = "\n".join(self.pages.get(page, [])) or "Choose a page below to explore Echo's commands."
+        return discord.Embed(title=f"✦ Echo Conduit · {page or 'Home'}", description=description, color=0xD0D0D0)
+
+    async def on_timeout(self):
+        try:
+            await self.message.edit(view=None)
+        except discord.NotFound:
+            pass
 
 
 class AdminHelp(commands.Cog):
@@ -17,120 +50,27 @@ class AdminHelp(commands.Cog):
         self.bot = bot
 
     @commands.command(name="echo")
-    async def echo_help(self, ctx):
-        embed = discord.Embed(
-            title=f"{WC} Echo Conduit {WC}",
-            description=f"{CD} The echo stands ready.\nWhat you command will answer.",
-            color=discord.Color.from_rgb(208, 208, 208),
-        )
-        embed.add_field(
-            name=f"{HS} Conduit",
-            value=(
-                "```\n"
-                "!conduit               Open the echo conduit\n"
-                "!attuned               Reveal bound souls & vessels\n"
-                "!bindsoul  @user       Bind a soul to the echo\n"
-                "!bindrole  @role       Bind a vessel to the echo\n"
-                "!unbindsoul @user      Release a soul\n"
-                "!unbindrole @role      Release a vessel\n"
-                "!xprole add @role      Allow role to earn XP\n"
-                "!xprole remove @role   Remove role from XP list\n"
-                "!xprole clear          Lift all XP restrictions\n"
-                "!xproles               View XP-eligible roles\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{WB} Whispers",
-            value=(
-                "```\n"
-                "!whisper  <word>       Bind a whisper to the echo\n"
-                "!whispers              Reveal your bound whispers\n"
-                "!whisperremove <w>     Unbind a whisper\n"
-                "!whisperclear          Unbind all whispers\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{HS} Anchors",
-            value=(
-                "```\n"
-                "!anchor  <msg>         Anchor an echo to this space\n"
-                "!anchorremove          Release the anchor\n"
-                "!anchorview            Preview the current anchor\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{FD} Embers",
-            value=(
-                "```\n"
-                "!gather                Gather embers from the echo\n"
-                "!invoke                Invoke the echo for embers\n"
-                "!bal  [@user]          Check ember balance\n"
-                "!pay @user <n>         Offer embers to another soul\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{WS} Presence",
-            value=(
-                "```\n"
-                "!presence [@user]      Reveal your presence\n"
-                "!hierarchy             Witness the resonance hierarchy\n"
-                "!richest               See the ember holders\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{RB} Relics",
-            value=(
-                "```\n"
-                "!relics                Enter the reliquary\n"
-                "!bind    <id>          Bind a relic with embers\n"
-                "!reliquary [@user]     View bound relics\n"
-                "!relicadd <p> <name>   Add a generic relic\n"
-                "!relicrole @r <p>      Add a role-grant relic\n"
-                "!relicboost <p> <h>    Add an XP boost relic\n"
-                "!relicremove <id>      Remove a relic\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{YS} Games",
-            value=(
-                "```\n"
-                "!coinflip <bet>        Flip for embers\n"
-                "!blackjack <bet>       Play blackjack\n"
-                "!slots <bet>           Spin the ember reels\n"
-                "!duel @user <bet>      Challenge a soul to a duel\n"
-                "!roulette <bet>        Pull the trigger — 1-in-6 risk\n"
-                "!guess <bet> <1-10>    Guess the echo's number\n"
-                "!rob @user             Attempt to steal their embers\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{YS} Bank",
-            value=(
-                "```\n"
-                "!bank                  View your Bank\n"
-                "!deposit               Deposit Balance\n"
-                "!withdraw              Withdraw Balance\n"
-                "```"
-            ),
-            inline=False,
-        )
-        embed.set_footer(text="Echo listens. Echo remembers.")
-        await ctx.send(embed=embed)
-        await ctx.message.delete(delay=1)
+    async def echo_help(self, ctx, page: str = ""):
+        """Browse Echo's command pages."""
+        pages = {}
+        for command in sorted(self.bot.walk_commands(), key=lambda c: c.qualified_name):
+            if command.hidden:
+                continue
+            try:
+                if not await command.can_run(ctx):
+                    continue
+                if command.parent and not await command.parent.can_run(ctx):
+                    continue
+            except commands.CheckFailure:
+                continue
+            usage = f"!{command.qualified_name} {command.signature}".rstrip()
+            line = f"`{usage}`"
+            if command.short_doc:
+                line += f" — {command.short_doc}"
+            pages.setdefault(category(command), []).append(line)
+        menu = HelpMenu(ctx, pages)
+        page = page.title()
+        menu.message = await ctx.send(embed=menu.embed(page if page in pages else ""), view=menu)
 
     @commands.command(name="attune")
     @owner_only()

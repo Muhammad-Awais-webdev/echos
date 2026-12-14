@@ -1,0 +1,70 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import aiosqlite
+import discord
+from discord.ext import commands
+
+import db
+from cogs.arcade import Match, Vault, award
+
+
+class ArcadeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_payout_and_hourly_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.db"
+            async with aiosqlite.connect(path) as conn:
+                await conn.executescript(db._SCHEMA)
+            results = await asyncio.gather(*(award(10, 1, [1, 2], 40, path) for _ in range(2)))
+            self.assertCountEqual(results, [[1, 2], []])
+            self.assertEqual(await award(11, 1, [2, 3], 90, path), [3])
+            async with aiosqlite.connect(path) as conn:
+                rows = await conn.execute_fetchall("SELECT user_id,balance FROM economy_users ORDER BY user_id")
+            self.assertEqual(rows, [(1, 40), (2, 40), (3, 90)])
+
+    async def test_vault_requires_second_player(self):
+        host = SimpleNamespace(id=1)
+        panel = Vault(SimpleNamespace(author=host))
+        interaction = SimpleNamespace(user=host, response=AsyncMock())
+        await panel.lobby(interaction, "Start")
+        interaction.response.send_message.assert_awaited_once()
+        panel.crew.append(2)
+        await panel.lobby(interaction, "Start")
+        self.assertEqual(len(panel.sequence), 2)
+        await panel.press(interaction, panel.sequence[0])
+        await panel.press(interaction, panel.sequence[1])
+        self.assertEqual(panel.step, 1)
+
+    async def test_ttt_turns_and_win(self):
+        a, b = (SimpleNamespace(id=n, mention=str(n)) for n in (1, 2))
+        match = Match(SimpleNamespace(author=a), b, "Tic-Tac-Toe")
+        interaction = SimpleNamespace(user=b, response=AsyncMock())
+        await match.answer(interaction, True)
+        await match.move(interaction, 0)
+        self.assertFalse(any(match.board))
+        for user, pos in [(a, 0), (b, 3), (a, 1), (b, 4), (a, 2)]:
+            interaction.user = user
+            await match.move(interaction, pos)
+        self.assertEqual([button.label for button in match.children], ["Rematch"])
+
+    async def test_extensions_and_help(self):
+        async with commands.Bot(command_prefix="!", intents=discord.Intents.none()) as bot:
+            for module in ("whispers", "sticky", "economy_xp", "economy_wallet", "economy_games",
+                           "economy_shop", "admin", "admin_help", "arcade"):
+                await bot.load_extension(f"cogs.{module}")
+            for name in ("heist", "ttt", "rps", "words", "wholesome", "echo"):
+                self.assertIsNotNone(bot.get_command(name))
+            self.assertIn("string", bot.get_cog("Arcade").words)
+            bot.BOT_OWNERS = set()
+            ctx = SimpleNamespace(author=SimpleNamespace(id=1), guild=SimpleNamespace(owner_id=2),
+                                  bot=bot, command=None, send=AsyncMock())
+            help_cmd = bot.get_command("echo")
+            await help_cmd.callback(help_cmd.cog, ctx, "Games")
+            sent = ctx.send.await_args.kwargs
+            self.assertIn("!ttt", sent["embed"].description)
+            self.assertNotIn("Admin", sent["view"].pages)
+
