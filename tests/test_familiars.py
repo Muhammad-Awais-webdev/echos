@@ -108,35 +108,28 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("42", ctx.send.await_args.args[0])
         self.assertNotIn("internal error detail", ctx.send.await_args.args[0])
 
-    async def test_catalogue_swaps_rows_and_art_on_next_and_previous(self):
-        pages = catalogue_pages(SimpleNamespace(), [])
-        catalogue = Catalogue(7, pages)
-        send = AsyncMock()
-        await catalogue.deliver(send)
+    async def test_catalogue_keeps_thumbnails_as_pages_change_without_uploads(self):
+        catalogue = Catalogue(7, catalogue_pages(SimpleNamespace(), []))
+        catalogue.render()
         container = catalogue.children[0]
-        self.assertEqual([section.accessory.media.url for section in container.children
-                          if isinstance(section, discord.ui.Section)],
-                         ["attachment://brooch.jpg", "attachment://dawn.jpg", "attachment://glass.jpg"])
+        images = [section.accessory.media.url for section in container.children
+                  if isinstance(section, discord.ui.Section)]
+        self.assertEqual([url.rsplit("/", 1)[-1] for url in images], ["brooch.jpg", "dawn.jpg", "glass.jpg"])
+        self.assertTrue(all(url.startswith("https://") for url in images))
         previous, next_page = container.children[-1].children
         self.assertTrue(previous.disabled)
         self.assertFalse(next_page.disabled)
         interaction = SimpleNamespace(user=SimpleNamespace(id=7), response=AsyncMock())
         await next_page.callback(interaction)
         self.assertEqual(catalogue.page, 1)
-        files = interaction.response.edit_message.await_args.kwargs["attachments"]
-        self.assertEqual([file.filename for file in files], ["moss.jpg", "astral.jpg"])
-        previous, next_page = catalogue.children[0].children[-1].children
+        self.assertEqual(interaction.response.edit_message.await_args.kwargs, {"view": catalogue})
+        container = catalogue.children[0]
+        images = [section.accessory.media.url for section in container.children
+                  if isinstance(section, discord.ui.Section)]
+        self.assertEqual([url.rsplit("/", 1)[-1] for url in images], ["moss.jpg", "astral.jpg"])
+        self.assertTrue(all(url.startswith("https://") for url in images))
+        previous, next_page = container.children[-1].children
         self.assertFalse(previous.disabled)
         self.assertTrue(next_page.disabled)
         await previous.callback(interaction)
         self.assertEqual(catalogue.page, 0)
-
-    async def test_catalogue_preserves_item_rows_when_upload_is_forbidden(self):
-        response = SimpleNamespace(status=403, reason="Forbidden")
-        denied = discord.Forbidden(response, {"code": 50013, "message": "Missing Permissions"})
-        send = AsyncMock(side_effect=[denied, None])
-        catalogue = Catalogue(7, catalogue_pages(SimpleNamespace(), []))
-        await catalogue.deliver(send)
-        self.assertEqual(send.await_args.kwargs["files"], [])
-        self.assertTrue(any(isinstance(item, discord.ui.TextDisplay) and "!bind brooch" in item.content
-                            for item in catalogue.children[0].children))
