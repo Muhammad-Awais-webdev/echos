@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 
-from .economy_utils import admin_only
+from .economy_utils import CD, FD, HS, RB, WB, WC, WS, YS, admin_only
 
 
 def category(command):
@@ -71,6 +71,106 @@ class AdminHelp(commands.Cog):
         menu = HelpMenu(ctx, pages)
         page = page.title()
         menu.message = await ctx.send(embed=menu.embed(page if page in pages else ""), view=menu)
+
+
+    @commands.command(name="scroll")
+    async def echo_scroll(self, ctx):
+        embed = discord.Embed(
+            title=f"{WC} The Echo Scroll {WC}",
+            description=(
+                f"{CD} An ancient resonance, bound to this realm.\n"
+                "The Echo listens to every whisper, remembers every "
+                "presence, and rewards those who answer its call.\n\n"
+                "*Unravel the scroll to discover what lies within.*"
+            ),
+            color=discord.Color.from_rgb(208, 208, 208),
+        )
+
+        embed.add_field(
+            name=f"{HS} The Conduit",
+            value=(
+                "The heart of the Echo. Bind souls and roles, "
+                "manage access, and shape who may earn resonance "
+                "within your realm."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{WB} Whispers & Anchors",
+            value=(
+                "Bind your chosen words to the Echo and preserve "
+                "messages within the realm through anchors."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{FD} Embers",
+            value=(
+                "Gather **Embers**, the currency of the Echo. "
+                "Earn them through activity and invocations, "
+                "exchange them with others, or safeguard "
+                "your fortune in the bank."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{WS} Presence & Hierarchy",
+            value=(
+                "Every voice leaves a trace. Rise through the "
+                "resonance hierarchy, track your presence, "
+                "and discover the realm's most devoted souls."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{RB} The Reliquary",
+            value=(
+                "Discover and bind mystical **Relics** using "
+                "your Embers. Collect treasures, obtain special "
+                "roles, and harness temporary XP boosts."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{YS} Games of Fate",
+            value=(
+                "Test your fortune through coinflips, blackjack, "
+                "slots, duels, roulette, and other games of chance. "
+                "Risk your Embers in pursuit of greater riches."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{HS} The Command Grimoire",
+            value=(
+                "Seek the knowledge of every available command.\n"
+                "```!echo```"
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name=f"{WB} The Sacred Covenant",
+            value=(
+                "The Echo respects the boundaries of its realm.\n"
+                "[Read the Privacy Policy]"
+                "(https://pastebin.com/7cikk1iq)"
+            ),
+            inline=False,
+        )
+
+        embed.set_footer(
+            text="Echo listens. Echo remembers. Echo endures."
+        )
+
+        await ctx.send(embed=embed)
+        await ctx.message.delete(delay=1)
 
     @commands.command(name="attune")
     @admin_only()
