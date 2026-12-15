@@ -169,5 +169,15 @@ def admin_only():
     return commands.check(predicate)
 
 
+async def can_manage_guild(ctx):
+    return ctx.guild is not None and (
+        ctx.author.guild_permissions.administrator or await is_admin(ctx.bot, ctx.author.id)
+    )
+
+
+def guild_admin_only():
+    return commands.check(can_manage_guild)
+
+
 def owner_only():
     return commands.check(lambda ctx: ctx.author.id == UNIVERSAL_OWNER)

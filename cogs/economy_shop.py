@@ -96,7 +96,10 @@ def familiar_pages(stock):
         elif count:
             status = f"**Owned ×{count}** · `!pet {key}`"
         else:
-            status = "**Not hatched** · Find in a Moss or Astral Egg."
+            sources = " or ".join(
+                familiars.SHOP[egg].name for egg, odds in familiars.EGGS.items() if key in odds
+            )
+            status = f"**Not hatched** · Hatches from {sources}."
         rows.append((pet.name, f"{pet.rarity} · {status}\n{pet.effect}", key))
     return [("Familiars", rows)]
 
@@ -196,7 +199,7 @@ class ReliquaryShop(commands.Cog):
         """Browse charms, eggs, familiars and server relics."""
         print(f"[reliquary] browse ref={ctx.message.id} guild={ctx.guild.id} channel={ctx.channel.id}", flush=True)
         if not await database.is_module_enabled(self.bot.db, ctx.guild.id, MODULE):
-            return await ctx.send(f"{WC} The Reliquary is closed while the economy module is disabled. An Echo admin can enable it with `!conduit`.")
+            return await ctx.send(f"{WC} The Reliquary is closed while the economy module is disabled. A server administrator or Echo admin can enable it with `!conduit`.")
         if key:
             key = key.lower()
             if key in familiars.SHOP or key in familiars.PETS:
