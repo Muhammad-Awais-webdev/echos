@@ -10,7 +10,7 @@ from .economy_utils import (
     BOOST_MULTIPLIER, XP_MIN_LENGTH,
     FD, WB, WC, HS, CD, YS, WS, RB,
     phase_label, xp_for_level, level_from_xp, progress_bar, is_boosted,
-    admin_only,
+    guild_admin_only,
 )
 
 
@@ -131,7 +131,7 @@ class EssenceXP(commands.Cog):
         await ctx.send(embed=embed)
 
     @commands.command(name="xprole")
-    @admin_only()
+    @guild_admin_only()
     async def xp_role(self, ctx, action: str, role: Optional[discord.Role] = None):
         action = action.lower()
         if action == "add":
@@ -157,7 +157,7 @@ class EssenceXP(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="xproles")
-    @admin_only()
+    @guild_admin_only()
     async def xp_roles_list(self, ctx):
         roles = await database.get_xp_roles(self.bot.db, ctx.guild.id)
         embed = discord.Embed(

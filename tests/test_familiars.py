@@ -68,9 +68,13 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([tuple(row) for row in rows], [("brooch", 3, 0)])
 
     async def test_egg_rates_and_art(self):
-        for weights in shop.EGGS.values():
+        expected_pools = {"moss": {"moth", "fox", "owl"}, "astral": {"fox", "owl", "dragon"}}
+        for egg, weights in shop.EGGS.items():
             self.assertEqual(sum(weights.values()), 100)
-            self.assertEqual(set(weights), set(shop.PETS))
+            self.assertEqual(set(weights), expected_pools[egg])
+            for pet_key, pet in shop.PETS.items():
+                self.assertEqual(pet.name in shop.SHOP[egg].effect, pet_key in weights)
+                self.assertEqual(pet.name in shop.hatch_odds(egg), pet_key in weights)
         for key in (*shop.SHOP, *shop.PETS):
             send = AsyncMock()
             await send_card(send, detail(key), art=key)
@@ -137,4 +141,7 @@ class FamiliarTests(unittest.IsolatedAsyncioTestCase):
         rows = {key: description for _, description, key in familiar_pages(stock)[0][1]}
         self.assertIn("Owned ×1 · Equipped", rows["owl"])
         self.assertIn("!pet fox", rows["fox"])
-        self.assertIn("Not hatched", rows["dragon"])
+        self.assertIn("Not hatched** · Hatches from Astral Egg", rows["dragon"])
+        self.assertIn("Not hatched** · Hatches from Moss Egg", rows["moth"])
+        unhatched = {key: description for _, description, key in familiar_pages(())[0][1]}
+        self.assertIn("Hatches from Moss Egg or Astral Egg", unhatched["owl"])

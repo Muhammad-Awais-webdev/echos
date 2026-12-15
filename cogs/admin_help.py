@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 
-from .economy_utils import CD, FD, HS, MAX_WAGER, RB, WB, WC, WS, YS, admin_only
+from .economy_utils import CD, FD, HS, MAX_WAGER, RB, WB, WC, WS, YS, guild_admin_only
 
 
 COMMAND_GUIDE = {
@@ -61,7 +61,7 @@ COMMAND_GUIDE = {
     "scroll": "Read Echo’s introduction to its features and find the privacy policy.",
     "attune": "Open the command guide with access to the admin entries available to you.",
     "conduit": "Open the control panel to toggle whispers, anchors, and the economy.",
-    "attuned": "Show who has access to Echo and where commands are allowed.",
+    "attuned": "Show which members and roles were granted access to Echo in this server.",
     "bindsoul": "Grant one member permission to use Echo.",
     "bindrole": "Grant every holder of a role permission to use Echo.",
     "unbindsoul": "Remove a member’s direct Echo access grant.",
@@ -290,7 +290,7 @@ class AdminHelp(commands.Cog):
         await ctx.message.delete(delay=1)
 
     @commands.command(name="attune")
-    @admin_only()
+    @guild_admin_only()
     async def attune(self, ctx):
         await ctx.invoke(self.echo_help)
 

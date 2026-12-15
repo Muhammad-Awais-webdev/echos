@@ -43,18 +43,25 @@ class Stock:
     charges: int = 1
 
 
+EGGS = {
+    "moss": {"moth": 66, "fox": 28, "owl": 6},
+    "astral": {"fox": 30, "owl": 60, "dragon": 10},
+}
+
+
+def egg_description(key):
+    names = " · ".join(PETS[pet].name for pet in EGGS[key])
+    return f"Possible hatches: {names}"
+
+
 LUCK_BONUS = 25
 SHOP = {
     "brooch": Stock("Butterfly Brooch", 60_000, "Uncommon",
                     f"+{LUCK_BONUS}% chance to reroll a losing coin flip or slot spin. Lasts 5 wagers.", 5),
     "dawn": Stock("Dawn Medallion", 14_000, "Rare", "Doubles your next daily `!gather` reward."),
     "glass": Stock("Violet Hourglass", 5_000, "Uncommon", "Doubles your next hourly `!invoke` reward."),
-    "moss": Stock("Moss Egg", 225_000, "Common", "Hatches a familiar, usually a Candle Moth or Ember Fox."),
-    "astral": Stock("Astral Egg", 850_000, "Rare", "Hatches a familiar with better odds for a Sapphire Owl or Astral Wyrm."),
-}
-EGGS = {
-    "moss": {"moth": 65, "fox": 28, "owl": 6, "dragon": 1},
-    "astral": {"moth": 10, "fox": 30, "owl": 50, "dragon": 10},
+    "moss": Stock("Moss Egg", 225_000, "Common", egg_description("moss")),
+    "astral": Stock("Astral Egg", 850_000, "Rare", egg_description("astral")),
 }
 
 

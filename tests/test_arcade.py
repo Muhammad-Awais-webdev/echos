@@ -98,7 +98,8 @@ class ArcadeTests(unittest.IsolatedAsyncioTestCase):
             bot.db = await aiosqlite.connect(":memory:")
             self.addAsyncCleanup(bot.db.close)
             await bot.db.executescript(db._SCHEMA)
-            ctx = SimpleNamespace(author=SimpleNamespace(id=1), guild=SimpleNamespace(owner_id=2),
+            author = SimpleNamespace(id=1, guild_permissions=discord.Permissions.none())
+            ctx = SimpleNamespace(author=author, guild=SimpleNamespace(owner_id=2),
                                   bot=bot, command=None, send=AsyncMock())
             help_cmd = bot.get_command("echo")
             await help_cmd.callback(help_cmd.cog, ctx, page="Games")

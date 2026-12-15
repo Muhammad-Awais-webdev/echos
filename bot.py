@@ -7,12 +7,7 @@ from dotenv import load_dotenv
 
 import db as database
 from enums import Permission
-from cogs.economy_utils import UNIVERSAL_OWNER, is_admin
-
-load_dotenv()
-
-# ── Config ────────────────────────────────────────────────────────────────────
-TOKEN = os.environ['DISCORD_TOKEN']
+from cogs.economy_utils import UNIVERSAL_OWNER, can_manage_guild, is_admin
 
 
 # ── Intents ───────────────────────────────────────────────────────────────────
@@ -45,6 +40,12 @@ bot.save_json = save_json
 async def global_access_check(ctx):
     if ctx.guild is None:
         return False
+    if (
+        ctx.command is not None
+        and can_manage_guild in ctx.command.checks
+        and ctx.author.guild_permissions.administrator
+    ):
+        return True
     if await is_admin(bot, ctx.author.id):
         return True
     allowed_channels = await database.get_allowed_channels(bot.db, ctx.guild.id)
@@ -67,7 +68,10 @@ async def on_command_error(ctx, error):
         return
     if isinstance(error, commands.CheckFailure):
         await ctx.message.delete(delay=3)
-        await ctx.send("✦ You don't have permission to use this bot.", delete_after=5)
+        if ctx.command is not None and can_manage_guild in ctx.command.checks:
+            await ctx.send("✦ Only server administrators and Echo admins can use this command.", delete_after=5)
+        else:
+            await ctx.send("✦ You don't have permission to use this bot.", delete_after=5)
     elif isinstance(error, commands.CommandNotFound):
         pass
     elif isinstance(error, commands.MissingRequiredArgument):
@@ -91,6 +95,8 @@ _COGS = [
 ]
 
 async def main():
+    load_dotenv()
+    token = os.environ['DISCORD_TOKEN']
     async with bot:
         await database.init_db(bot)
         for cog in _COGS:
@@ -99,6 +105,8 @@ async def main():
                 print(f"  ✓ Loaded {cog}")
             except Exception as e:
                 print(f"  ✗ Failed to load {cog}: {e}")
-        await bot.start(TOKEN)
+        await bot.start(token)
 
-asyncio.run(main())
+
+if __name__ == '__main__':
+    asyncio.run(main())
