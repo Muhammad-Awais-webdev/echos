@@ -29,6 +29,12 @@ _SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS release_announcements (
+    guild_id INTEGER NOT NULL,
+    release TEXT NOT NULL,
+    PRIMARY KEY (guild_id, release)
+);
+
 CREATE TABLE IF NOT EXISTS bot_admins (
     user_id INTEGER PRIMARY KEY,
     active INTEGER NOT NULL DEFAULT 1
@@ -591,6 +597,24 @@ async def count_highlights(db, guild_id: int, user_id: int) -> int:
 
 
 # ── Channel filters ───────────────────────────────────────────────────────────
+
+async def claim_announcement(db, guild_id: int, release: str) -> bool:
+    async with db.execute(
+        "INSERT OR IGNORE INTO release_announcements VALUES (?, ?) RETURNING guild_id",
+        (guild_id, release),
+    ) as cursor:
+        claimed = await cursor.fetchone() is not None
+    await db.commit()
+    return claimed
+
+
+async def release_announcement(db, guild_id: int, release: str):
+    await db.execute(
+        "DELETE FROM release_announcements WHERE guild_id=? AND release=?",
+        (guild_id, release),
+    )
+    await db.commit()
+
 
 async def get_allowed_channels(db, guild_id: int) -> list[int]:
     async with db.execute(
